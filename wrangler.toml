@@ -1,0 +1,21 @@
+# Hosted sketchpad for claude.ai and the Claude mobile apps.
+# Deployed by .github/workflows/deploy.yml (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets).
+name = "sketchpad-mcp"
+main = "src/worker/index.ts"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# The UI is embedded at build time: pnpm build:worker (writes src/worker/ui-html.generated.ts).
+
+[[durable_objects.bindings]]
+name = "SKETCHES"
+class_name = "SketchObject"
+
+# SQLite-backed Durable Objects are available on the Workers free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SketchObject"]
+
+[observability]
+enabled = true

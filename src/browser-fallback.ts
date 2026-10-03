@@ -22,6 +22,14 @@ export class BrowserFallback {
     private readonly loadHtml: () => Promise<string>,
   ) {}
 
+  /** Opens the sketchpad page in the browser and returns a sentence for the model. */
+  async open(sketchId: string, view: BrowserConfig["view"]): Promise<string> {
+    const url = await this.urlFor(sketchId, view);
+    return openInBrowser(url)
+      ? `Opened in the user's browser. If nothing appeared, give them this link: ${url}`
+      : `Ask the user to open this link: ${url}`;
+  }
+
   /** Starts the local server (once) and returns the page URL for a sketch. */
   async urlFor(sketchId: string, view: BrowserConfig["view"]): Promise<string> {
     this.baseUrl ??= this.start();
@@ -37,7 +45,7 @@ export class BrowserFallback {
 
     app.get("/sketch/:id", async (req, res) => {
       if (!authorized(req)) return void res.status(403).send("Missing or wrong token.");
-      const sketch = this.store.get(req.params.id);
+      const sketch = await this.store.get(req.params.id);
       if (!sketch) return void res.status(404).send("Unknown sketch.");
       const config: BrowserConfig = {
         sketchId: sketch.id,
@@ -50,20 +58,20 @@ export class BrowserFallback {
       res.type("html").send(html.replace("<head>", `<head>${inject}`));
     });
 
-    app.get("/api/sketches/:id", (req, res) => {
+    app.get("/api/sketches/:id", async (req, res) => {
       if (!authorized(req)) return void res.status(403).json({ error: "forbidden" });
-      const sketch = this.store.get(req.params.id);
+      const sketch = await this.store.get(req.params.id);
       if (!sketch) return void res.status(404).json({ error: "not found" });
       res.json(sketch);
     });
 
-    app.post("/api/sketches/:id", (req, res) => {
+    app.post("/api/sketches/:id", async (req, res) => {
       if (!authorized(req)) return void res.status(403).json({ error: "forbidden" });
       const body = req.body as Partial<SubmitPayload>;
       if (!Array.isArray(body.elements) || typeof body.png !== "string" || typeof body.summary !== "string" || !body.graph) {
         return void res.status(400).json({ error: "elements, png, summary and graph are required" });
       }
-      const updated = this.store.submit(req.params.id, body as SubmitPayload);
+      const updated = await this.store.submit(req.params.id, body as SubmitPayload);
       if (!updated) return void res.status(404).json({ error: "not found" });
       res.json({ ok: true, version: updated.version });
     });

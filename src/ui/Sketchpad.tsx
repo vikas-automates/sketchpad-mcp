@@ -115,8 +115,13 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
   const [sent, setSent] = useState<{ version: number; payload: SubmitPayload } | null>(null);
   const [copied, setCopied] = useState(false);
   const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const initialToolSet = useRef(false);
+  const isTouch = useMemo(() => window.matchMedia?.("(pointer: coarse)").matches ?? false, []);
 
   const isOpen = editorHost ? editorHost.isOpen : true;
+  useEffect(() => {
+    if (!isOpen) initialToolSet.current = false;
+  }, [isOpen]);
 
   // Load the sketch and decide what the canvas starts with.
   useEffect(() => {
@@ -307,12 +312,12 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Question for the AI (optional)"
+            placeholder="Ask about it (optional)"
             aria-label="Question for the AI"
             onKeyDown={(e) => e.key === "Enter" && !busy && send()}
           />
           {editorHost && (
-            <button onClick={closeEditor} disabled={busy}>
+            <button className="close" onClick={closeEditor} disabled={busy}>
               Close
             </button>
           )}
@@ -330,6 +335,11 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
           key={editorKey}
           excalidrawAPI={(instance) => {
             setApi(instance);
+            // On touch screens, start with the pen: drawing with a finger is the point.
+            if (isTouch && !initialToolSet.current) {
+              initialToolSet.current = true;
+              setTimeout(() => instance.setActiveTool({ type: "freedraw" }), 0);
+            }
             // Handle for automated end-to-end tests.
             (window as unknown as { __sketchpadApi?: unknown }).__sketchpadApi = instance;
           }}
@@ -345,7 +355,9 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
             <WelcomeScreen.Center>
               <WelcomeScreen.Center.Heading>{sketch.prompt ?? "Sketch your idea"}</WelcomeScreen.Center.Heading>
               <WelcomeScreen.Center.Heading>
-                Add components from the bar above, connect them with arrows (A), double-click to label.
+                {isTouch
+                  ? "Draw boxes and arrows with your finger, or add components from the bar above."
+                  : "Add components from the bar above, connect them with arrows (A), double-click to label."}
               </WelcomeScreen.Center.Heading>
             </WelcomeScreen.Center>
             <WelcomeScreen.Hints.ToolbarHint />

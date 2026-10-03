@@ -1,61 +1,41 @@
-import { EventEmitter } from "node:events";
-import crypto from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import type { Annotations, StoredSketch, SubmitPayload } from "./shared.js";
 
-/**
- * Keeps sketches for the lifetime of the server process and mirrors them to
- * the OS temp folder, so a restarted local server still knows recent sketches.
- * Nothing leaves the user's machine in local mode.
- */
+/** Where sketches live: memory + temp files locally, Durable Objects on Cloudflare. */
+export interface SketchRepo {
+  load(id: string): Promise<StoredSketch | undefined>;
+  save(sketch: StoredSketch): Promise<void>;
+}
+
+const ID_PATTERN = /^[a-f0-9]{12}$/;
+
+function newId(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Sketch lifecycle: create -> submit (version 1, 2, ...) -> annotate. */
 export class SketchStore {
-  private sketches = new Map<string, StoredSketch>();
-  private events = new EventEmitter();
-  private dir: string | undefined;
+  private waiters = new Map<string, Set<(s: StoredSketch) => void>>();
 
-  constructor(options: { persist?: boolean } = {}) {
-    this.events.setMaxListeners(100);
-    if (options.persist) {
-      this.dir = path.join(os.tmpdir(), "sketchpad-mcp");
-      try {
-        fs.mkdirSync(this.dir, { recursive: true });
-      } catch {
-        this.dir = undefined;
-      }
-    }
-  }
+  constructor(private readonly repo: SketchRepo) {}
 
-  create(title: string, prompt?: string): StoredSketch {
+  async create(title: string, prompt?: string): Promise<StoredSketch> {
     const now = new Date().toISOString();
-    const sketch: StoredSketch = {
-      id: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
-      title,
-      status: "open",
-      version: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
+    const sketch: StoredSketch = { id: newId(), title, status: "open", version: 0, createdAt: now, updatedAt: now };
     if (prompt) sketch.prompt = prompt;
-    this.put(sketch);
+    await this.repo.save(sketch);
     return sketch;
   }
 
-  get(id: string): StoredSketch | undefined {
-    const cached = this.sketches.get(id);
-    if (cached || !this.dir || !/^[a-f0-9]{12}$/.test(id)) return cached;
-    try {
-      const loaded = JSON.parse(fs.readFileSync(path.join(this.dir, `${id}.json`), "utf8")) as StoredSketch;
-      this.sketches.set(id, loaded);
-      return loaded;
-    } catch {
-      return undefined;
-    }
+  async get(id: string): Promise<StoredSketch | undefined> {
+    return ID_PATTERN.test(id) ? this.repo.load(id) : undefined;
   }
 
-  submit(id: string, payload: SubmitPayload): StoredSketch | undefined {
-    const sketch = this.get(id);
+  async submit(id: string, payload: SubmitPayload): Promise<StoredSketch | undefined> {
+    const sketch = await this.get(id);
     if (!sketch) return undefined;
     const updated: StoredSketch = {
       ...sketch,
@@ -66,45 +46,67 @@ export class SketchStore {
     };
     // A new version from the user replaces the feedback drawn on the old one.
     delete updated.annotations;
-    this.put(updated);
-    this.events.emit(`submitted:${id}`, updated);
+    await this.repo.save(updated);
+    for (const notify of this.waiters.get(id) ?? []) notify(updated);
     return updated;
   }
 
-  annotate(id: string, annotations: Annotations): StoredSketch | undefined {
-    const sketch = this.get(id);
+  async annotate(id: string, annotations: Annotations): Promise<StoredSketch | undefined> {
+    const sketch = await this.get(id);
     if (!sketch) return undefined;
     const updated = { ...sketch, annotations, updatedAt: new Date().toISOString() };
-    this.put(updated);
+    await this.repo.save(updated);
     return updated;
   }
 
   /**
-   * Resolves with the sketch once it has a submission newer than `afterVersion`,
-   * or with undefined after `timeoutMs`.
+   * Resolves with the sketch once it has a submission newer than `afterVersion`, or undefined
+   * after `timeoutMs`. Wakes instantly for submissions in this process and polls the repo for
+   * submissions handled elsewhere (another Worker isolate).
    */
-  waitForSubmission(id: string, afterVersion: number, timeoutMs: number): Promise<StoredSketch | undefined> {
-    const current = this.get(id);
-    if (current && current.version > afterVersion) return Promise.resolve(current);
-    if (timeoutMs <= 0) return Promise.resolve(undefined);
-    return new Promise((resolve) => {
-      const done = (sketch?: StoredSketch) => {
-        clearTimeout(timer);
-        this.events.off(`submitted:${id}`, done);
-        resolve(sketch);
-      };
-      const timer = setTimeout(() => done(undefined), timeoutMs);
-      this.events.on(`submitted:${id}`, done);
-    });
+  async waitForSubmission(id: string, afterVersion: number, timeoutMs: number): Promise<StoredSketch | undefined> {
+    const deadline = Date.now() + timeoutMs;
+    let woken: StoredSketch | undefined;
+    const listener = (s: StoredSketch) => (woken = s);
+    const set = this.waiters.get(id) ?? new Set();
+    set.add(listener);
+    this.waiters.set(id, set);
+    try {
+      for (;;) {
+        const current = woken ?? (await this.get(id));
+        if (current && current.version > afterVersion) return current;
+        if (Date.now() >= deadline) return undefined;
+        // Short sleeps so an in-process submission is picked up almost immediately.
+        for (let i = 0; i < 10 && !woken && Date.now() < deadline; i++) await sleep(100);
+      }
+    } finally {
+      set.delete(listener);
+      if (!set.size) this.waiters.delete(id);
+    }
+  }
+}
+
+/** In-memory repo, optionally mirrored to files so a restarted local server keeps recent sketches. */
+export class MemoryRepo implements SketchRepo {
+  private sketches = new Map<string, StoredSketch>();
+
+  constructor(
+    private readonly files?: { read(id: string): Promise<string | undefined>; write(id: string, json: string): Promise<void> },
+  ) {}
+
+  async load(id: string) {
+    const cached = this.sketches.get(id);
+    if (cached || !this.files) return cached;
+    const raw = await this.files.read(id).catch(() => undefined);
+    if (!raw) return undefined;
+    const loaded = JSON.parse(raw) as StoredSketch;
+    this.sketches.set(id, loaded);
+    return loaded;
   }
 
-  private put(sketch: StoredSketch) {
+  async save(sketch: StoredSketch) {
     this.sketches.set(sketch.id, sketch);
-    if (!this.dir) return;
-    try {
-      fs.writeFileSync(path.join(this.dir, `${sketch.id}.json`), JSON.stringify(sketch));
-    } catch {
-      // Persistence is best effort; memory still has it.
-    }
+    // Persistence is best effort; memory still has it.
+    await this.files?.write(sketch.id, JSON.stringify(sketch)).catch(() => {});
   }
 }

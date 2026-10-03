@@ -12,7 +12,8 @@ import cors from "cors";
 import express from "express";
 import { BrowserFallback } from "./browser-fallback.js";
 import { createServer, VERSION } from "./server.js";
-import { SketchStore } from "./store.js";
+import os from "node:os";
+import { MemoryRepo, SketchStore } from "./store.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Works from dist/index.js and from src/main.ts (tsx).
@@ -29,8 +30,18 @@ const loadHtml = () =>
 
 const forceMode = process.env.SKETCHPAD_MODE === "app" || process.env.SKETCHPAD_MODE === "browser" ? process.env.SKETCHPAD_MODE : undefined;
 
+/** Local sketches are mirrored to <tmp>/sketchpad-mcp so a restarted server still finds them. */
+function tempFolderRepo(): MemoryRepo {
+  const dir = path.join(os.tmpdir(), "sketchpad-mcp");
+  const ready = fs.mkdir(dir, { recursive: true });
+  return new MemoryRepo({
+    read: async (id) => (await ready, fs.readFile(path.join(dir, `${id}.json`), "utf8")),
+    write: async (id, json) => (await ready, fs.writeFile(path.join(dir, `${id}.json`), json)),
+  });
+}
+
 async function startStdio() {
-  const store = new SketchStore({ persist: true });
+  const store = new SketchStore(tempFolderRepo());
   const fallback = new BrowserFallback(store, loadHtml);
   const server = createServer({ store, loadHtml, fallback, forceMode });
   await server.connect(new StdioServerTransport());
@@ -39,7 +50,7 @@ async function startStdio() {
 
 async function startHttp() {
   // Remote/hosted mode: clients connect over HTTPS and render the UI themselves; no browser fallback.
-  const store = new SketchStore();
+  const store = new SketchStore(new MemoryRepo());
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: "25mb" }));

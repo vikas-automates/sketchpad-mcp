@@ -18,19 +18,26 @@ fs.mkdirSync(OUT, { recursive: true });
 const EXCALIDRAW_DIST = "node_modules/@excalidraw/excalidraw/dist/prod";
 const MCP_PORT = 3901;
 
-const server = spawn("node", ["dist/index.js", "--http"], {
-  env: { ...process.env, PORT: String(MCP_PORT), SKETCHPAD_HTML: path.resolve("dist-test/app.html") },
-  stdio: ["ignore", "inherit", "inherit"],
-});
-const stopAll = () => server.kill();
+// SKETCHPAD_SERVER_URL tests an already running server (e.g. `wrangler dev`); otherwise start the Node one.
+let mcpUrl = process.env.SKETCHPAD_SERVER_URL;
+let server;
+if (!mcpUrl) {
+  server = spawn("node", ["dist/index.js", "--http"], {
+    env: { ...process.env, PORT: String(MCP_PORT), SKETCHPAD_HTML: path.resolve("dist-test/app.html") },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  mcpUrl = `http://127.0.0.1:${MCP_PORT}/mcp`;
+  await new Promise((r) => setTimeout(r, 800));
+}
+const stopAll = () => server?.kill();
 process.on("exit", stopAll);
-await new Promise((r) => setTimeout(r, 800));
+console.log("testing MCP server at", mcpUrl);
 
 const statics = express().use(express.static("dist-test"));
 const httpServer = await new Promise((r) => {
   const s = statics.listen(0, "127.0.0.1", () => r(s));
 });
-const hostUrl = `http://127.0.0.1:${httpServer.address().port}/host.html?server=${encodeURIComponent(`http://127.0.0.1:${MCP_PORT}/mcp`)}`;
+const hostUrl = `http://127.0.0.1:${httpServer.address().port}/host.html?server=${encodeURIComponent(mcpUrl)}`;
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });

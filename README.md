@@ -13,7 +13,14 @@ When you're learning something like system design, typing out "the client calls 
 
 ## Why structure, not only an image
 
-Vision models misread messy sketches: an arrow that ends near a box, a label that floats beside a line. Sketchpad works out what you meant (arrows glued to *or just ending near* shapes, labels typed inside *or placed on top of* shapes, boxes drawn around other boxes as boundaries) and sends an exact description:
+Vision models misread messy sketches: an arrow that ends near a box, a label that floats beside a line. Sketchpad works out what you meant and sends an exact description:
+
+- arrows glued to shapes, or just ending near them
+- labels typed inside shapes, or placed on top of them
+- boxes drawn around other boxes, read as boundaries
+- finger-drawn loops read as components, and strokes between them as connections
+
+Example:
 
 ```text
 ## Components (3)
@@ -37,7 +44,7 @@ Sketchpad is a standard [MCP](https://modelcontextprotocol.io) server. The same 
 
 | Client | What happens |
 | --- | --- |
-| **Claude Desktop**, claude.ai, ChatGPT, VS Code, Goose (clients with [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) support) | The sketchpad renders **inside the chat**. Send posts your sketch to the conversation. |
+| **Claude Desktop**, claude.ai, **Claude iPhone/Android**, ChatGPT, VS Code, Goose (clients with [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) support) | The sketchpad renders **inside the chat** (full screen on phones, so you can draw with your finger). Send posts your sketch to the conversation. |
 | **Claude Code**, Codex CLI, Copilot CLI, Gemini CLI, Cursor (terminal or no MCP Apps) | The sketchpad opens **in your browser** (localhost). The AI picks the sketch up with `get_sketch` when you press Send. |
 | Any other AI chat | Open the page on its own, press Send, then **Copy summary** / **Download PNG** and paste into the chat. |
 
@@ -71,9 +78,29 @@ command = "node"
 args = ["/absolute/path/to/sketchpad-mcp/dist/index.js"]
 ```
 
-### claude.ai on the web
+### Claude on iPhone/Android and claude.ai on the web (hosted)
 
-claude.ai connects only to servers reachable over HTTPS. Run `node dist/index.js --http` (port `PORT`, default 3001, path `/mcp`) on any host and add the URL as a custom connector. A shared hosted instance is on the roadmap.
+Phones and the web app connect only to servers on the internet, so this needs a hosted copy. It runs free on Cloudflare Workers, and sketches are stored in Durable Objects (no database to set up).
+
+**One-time setup for the repo owner (about 10 minutes):**
+
+1. In Cloudflare, open **Workers & Pages** once so your free `*.workers.dev` subdomain is created.
+2. Create an API token: Cloudflare → My Profile → **API Tokens** → Create Token → template **Edit Cloudflare Workers** → Create. Copy it.
+3. Copy your **Account ID** (Workers & Pages overview page, right side).
+4. In GitHub: repo → Settings → Secrets and variables → Actions → **New repository secret**: add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+5. GitHub → Actions → **Deploy to Cloudflare** → Run workflow (it also runs on every push to `main`). The run summary prints your connector URL, like `https://sketchpad-mcp.<your-subdomain>.workers.dev/mcp`.
+6. On claude.ai (web or desktop): Settings → **Connectors** → **Add custom connector** → paste the URL (exactly, no trailing slash). It then appears in the Claude mobile apps too.
+
+<img src="docs/phone-drawing.png" alt="Finger-drawn sketch on a phone, between Claude's header and message box" width="300">
+
+**On your phone:** start a chat and say *"let me sketch my idea"*. Tap **Open sketchpad**. It opens full screen with the pen selected. Draw boxes and arrows with your finger, then tap **Send sketch**.
+
+Tips for finger sketches:
+- Closed loops are read as components, and a line from one box to another as a connection.
+- Draw the arrowhead as a little hook at the end of the line, or as two short strokes.
+- Handwriting reaches Claude only as part of the image. For exact labels, use the **A** (text) tool and type them.
+
+Any other remote MCP client can use the same URL.
 
 ## Tools
 
@@ -88,17 +115,18 @@ Two more tools (`sketchpad_load`, `sketchpad_submit`) are used only by the sketc
 
 ## Privacy
 
-- Everything runs on your machine. Your sketches go to your own chat and to your OS temp folder (`sketchpad-mcp/`), nowhere else.
-- The browser fallback listens on `127.0.0.1` only, on a random port, and requires a random per-session token.
+- **Local mode** (Claude Desktop, Claude Code, other local clients): everything runs on your machine. Sketches go to your own chat and to your OS temp folder (`sketchpad-mcp/`), nowhere else. The browser fallback listens on `127.0.0.1` only, on a random port, and requires a random per-session token.
+- **Hosted mode** (phones, claude.ai): sketches are stored in the Cloudflare account of whoever deployed the Worker, and deleted 30 days after their last change. The connector has no login, so anyone who has a sketch's id and the URL could read that sketch. Ids are random and only shared with your chat, but don't draw secrets.
 - The drawing library (Excalidraw) and its fonts load from the `esm.sh` CDN. Your drawing is never sent there.
-- No accounts, API keys, analytics, or tracking.
+- No accounts, API keys, analytics, or tracking in the code.
 
-## Limitations (v0.1)
+## Limitations
 
-- Tested against a reference MCP Apps host and real browsers. Each chat app implements MCP Apps slightly differently, so please [open an issue](https://github.com/vikas-automates/sketchpad-mcp/issues) if it misbehaves in yours.
+- Tested against a reference MCP Apps host, real browsers, and an emulated iPhone (touch input, safe areas). Each chat app implements MCP Apps slightly differently, so please [open an issue](https://github.com/vikas-automates/sketchpad-mcp/issues) if it misbehaves in yours.
 - Whether the **image** reaches the model in-chat depends on the client (the structured summary always does). If the model can't see the image, it can call `get_sketch`.
-- The hosted HTTP mode keeps sketches in memory, so annotating a sketch can fail after a server restart or on serverless hosts with many instances.
-- Freehand pencil strokes are only in the image; the structure covers shapes, arrows, lines, text, and frames.
+- Handwriting is not converted to text. It is only in the image, and the summary points the model at it.
+- Hand-drawn arrows without a visible head are listed as undirected.
+- The hosted Worker uses the Cloudflare free plan (10 ms CPU per request). Very large sketches could hit that limit; the $5/month plan removes it.
 
 ## Development
 
@@ -106,7 +134,8 @@ Two more tools (`sketchpad_load`, `sketchpad_submit`) are used only by the sketc
 pnpm install
 pnpm test        # unit tests (drawing -> structure, feedback layout)
 pnpm build       # dist/app.html (UI, single file) + dist/index.js (server, single file)
-pnpm e2e         # end-to-end: real MCP client + headless Chromium, both browser and in-chat flows
+pnpm e2e         # end-to-end: real MCP client + headless Chromium: browser, in-chat and phone flows, on Node and on the Worker (wrangler dev)
+pnpm run deploy:worker  # deploy the Worker yourself (needs `wrangler login`); CI does this on push when secrets are set
 pnpm run mcpb    # build sketchpad.mcpb for Claude Desktop
 pnpm dev:ui      # UI only, standalone mode
 ```
@@ -115,7 +144,9 @@ Code map:
 
 ```text
 src/serializer/   drawing -> graph -> summary + Mermaid (pure, no dependencies)
+src/serializer/recognizeInk.ts   finger strokes -> components and connections
 src/server.ts     MCP tools, UI resource, prompt; picks in-chat vs browser per client
+src/worker/       Cloudflare Worker entry + Durable Object storage (hosted mode)
 src/browser-fallback.ts   localhost page for clients without MCP Apps
 src/store.ts      sketch storage + "wait for Send"
 src/ui/           React + Excalidraw sketchpad; bridge.ts adapts it to each host

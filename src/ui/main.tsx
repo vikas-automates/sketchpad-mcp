@@ -1,4 +1,4 @@
-import { useApp } from "@modelcontextprotocol/ext-apps/react";
+import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
 import type { App, McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { StrictMode, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -22,8 +22,9 @@ function AppHost() {
   const [inlineOpen, setInlineOpen] = useState(false);
 
   const { app, error } = useApp({
-    appInfo: { name: "Sketchpad", version: "0.1.0" },
-    capabilities: {},
+    appInfo: { name: "Sketchpad", version: "0.2.0" },
+    // Drawing needs fullscreen on phones: inline, vertical swipes scroll the chat instead.
+    capabilities: { availableDisplayModes: ["inline", "fullscreen"] },
     onAppCreated: (created: App) => {
       created.ontoolresult = (result) => {
         const sc = result.structuredContent as { sketchId?: string; view?: string } | undefined;
@@ -40,6 +41,12 @@ function AppHost() {
   useEffect(() => {
     if (app) setCtx(app.getHostContext());
   }, [app]);
+  // Claude's fonts and color tokens (light/dark), so the sketchpad looks native.
+  useHostStyles(app, app?.getHostContext());
+
+  // Keep controls clear of the host's header and the chat composer that overlays fullscreen apps.
+  const insets = ctx?.safeAreaInsets ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const hostHeight = (ctx?.containerDimensions as { height?: number } | undefined)?.height ?? window.innerHeight;
 
   const bridge = useMemo(() => (app ? appBridge(app) : null), [app]);
 
@@ -47,9 +54,7 @@ function AppHost() {
   const editorHost: EditorHost | undefined = app
     ? {
         isOpen: fullscreen || inlineOpen,
-        height: fullscreen
-          ? ((ctx?.containerDimensions as { height?: number } | undefined)?.height ?? window.innerHeight)
-          : INLINE_EDITOR_HEIGHT,
+        height: fullscreen ? hostHeight - insets.top - insets.bottom : INLINE_EDITOR_HEIGHT,
         open: async () => {
           if (ctx?.availableDisplayModes?.includes("fullscreen")) {
             try {
@@ -81,7 +86,14 @@ function AppHost() {
   if (!target) return <div className="status">Opening sketchpad…</div>;
 
   return (
-    <div className={fullscreen ? "host fullscreen" : "host"}>
+    <div
+      className={fullscreen ? "host fullscreen" : "host"}
+      style={
+        fullscreen
+          ? { padding: `${insets.top}px ${insets.right}px ${insets.bottom}px ${insets.left}px`, height: hostHeight }
+          : undefined
+      }
+    >
       <Sketchpad
         bridge={bridge}
         sketchId={target.sketchId}

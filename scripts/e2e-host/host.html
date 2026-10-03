@@ -1,9 +1,13 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Test host</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Test host</title>
 <style>
   body { margin: 0; font-family: sans-serif; background: #f4f4f5; }
   #chat { max-width: 760px; margin: 0 auto; padding: 16px; }
   iframe.inline { width: 100%; border: 1px solid #ddd; border-radius: 12px; background: #fff; height: 120px; display: block; margin-bottom: 16px; }
   iframe.fullscreen { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; z-index: 10; background: #fff; }
+  /* Stand-ins for the phone's header and Claude's composer, drawn over fullscreen apps. */
+  #composer, #header { display: none; position: fixed; left: 0; right: 0; z-index: 20; background: rgba(40,40,40,.85); color: #fff; font: 14px sans-serif; padding: 12px 16px; }
+  #composer { bottom: 0; } #header { top: 0; }
+  body.phone.fullscreen #composer, body.phone.fullscreen #header { display: block; box-sizing: border-box; }
 </style></head>
-<body><div id="chat"></div><script type="module" src="./host.js"></script></body></html>
+<body><div id="header">Claude (header)</div><div id="chat"></div><div id="composer">Reply to Claude… (composer)</div><script type="module" src="./host.js"></script></body></html>

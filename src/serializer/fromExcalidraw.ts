@@ -1,3 +1,4 @@
+import { recognizeInk } from "./recognizeInk.js";
 import type { NodeKind, NodeShape, SketchEdge, SketchGraph, SketchGroup, SketchNode } from "./types.js";
 
 /**
@@ -133,9 +134,12 @@ function readingOrder(a: Box, b: Box): number {
  * - labels typed inside a shape (bound text) or just placed on top of it (free text)
  * - arrows glued to shapes (bindings) or merely ending near them
  * - boundaries drawn as a big box around other boxes, or as Excalidraw frames
+ * - finger/pen sketches: closed loops become components, strokes between them connections
  */
 export function graphFromElements(elements: readonly DrawElement[]): SketchGraph {
-  const live = withoutAiNotes(elements.filter((el) => !el.isDeleted));
+  const ink = recognizeInk(withoutAiNotes(elements.filter((el) => !el.isDeleted)));
+  const live = ink.elements;
+  const leftoverInk = live.filter((el) => el.type === "freedraw");
   const byId = new Map(live.map((el) => [el.id, el]));
 
   const shapes = live.filter((el) => SHAPE_TYPES.has(el.type));
@@ -212,6 +216,7 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     if (to) edge.to = to;
     const label = (labels.get(el.id) ?? []).join(" ");
     if (label) edge.label = label;
+    if (ink.handDrawn.has(el.id)) edge.handDrawn = true;
     edges.push(edge);
     edgePoints.set(edge, pts);
   }
@@ -238,6 +243,11 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
   }
   const labelOf = (elementId: string) => (labels.get(elementId) ?? []).join(" ");
 
+  // Leftover freehand strokes inside a shape are most likely its handwritten label.
+  const inked = new Set(
+    leftoverInk.map((stroke) => smallestShapeContaining(center(box(stroke)))?.id).filter((id): id is string => Boolean(id)),
+  );
+
   /** The innermost group that encloses an element (by geometry or by frame membership). */
   const enclosingGroup = (el: DrawElement): string | undefined => {
     const b = box(el);
@@ -257,6 +267,7 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     };
     const parentId = enclosingGroup(el);
     if (parentId) group.parentId = parentId;
+    if (inked.has(el.id)) group.handwriting = true;
     return group;
   });
 
@@ -271,6 +282,8 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     if (kind && NODE_KINDS.has(kind)) node.kind = kind;
     const groupId = enclosingGroup(el);
     if (groupId) node.groupId = groupId;
+    if (ink.handDrawn.has(el.id)) node.handDrawn = true;
+    if (inked.has(el.id)) node.handwriting = true;
     return node;
   });
 
@@ -279,6 +292,6 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     edges,
     groups,
     notes,
-    freehandStrokes: live.filter((el) => el.type === "freedraw").length,
+    freehandStrokes: leftoverInk.length,
   };
 }

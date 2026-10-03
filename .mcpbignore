@@ -12,3 +12,7 @@ pnpm-lock.yaml
 .git/
 .gitignore
 *.mcpb
+.wrangler/
+wrangler.toml
+tsconfig.worker.json
+vitest.config.ts

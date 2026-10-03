@@ -29,6 +29,10 @@ export interface SketchNode {
   groupId?: string;
   /** Raw drawing element id; used to place annotations back on the canvas. */
   elementId: string;
+  /** Drawn freehand (finger/pen) and recognized as a shape. */
+  handDrawn?: boolean;
+  /** Freehand strokes inside it, most likely a handwritten label (only readable in the image). */
+  handwriting?: boolean;
 }
 
 export interface SketchEdge {
@@ -41,6 +45,8 @@ export interface SketchEdge {
   direction: "directed" | "both" | "none";
   dashed: boolean;
   elementId: string;
+  /** Drawn freehand and recognized as a connection. */
+  handDrawn?: boolean;
 }
 
 export interface SketchGroup {
@@ -51,6 +57,7 @@ export interface SketchGroup {
   /** Parent group, for nested boundaries (e.g. subnet inside a VPC). */
   parentId?: string;
   elementId: string;
+  handwriting?: boolean;
 }
 
 export interface SketchGraph {

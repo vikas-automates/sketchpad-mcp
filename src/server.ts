@@ -7,11 +7,10 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { openInBrowser, type BrowserFallback } from "./browser-fallback.js";
 import { UI_RESOURCE_URI, type StoredSketch, type SubmitPayload } from "./shared.js";
 import type { SketchStore } from "./store.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 const MAX_PAYLOAD_BYTES = 20 * 1024 * 1024;
 const NODE_KINDS = ["client", "service", "database", "queue", "cache", "external", "note"] as const;
@@ -25,8 +24,12 @@ export interface ServerOptions {
   store: SketchStore;
   /** Returns the built sketchpad HTML (dist/app.html). */
   loadHtml: () => Promise<string>;
-  /** Present only for local servers; used when the client cannot render MCP Apps UI. */
-  fallback?: BrowserFallback;
+  /**
+   * Present only for local servers: opens the sketchpad in the user's browser when the client
+   * cannot render MCP Apps UI, and returns a sentence telling the model how to reach it.
+   */
+  fallback?: { open(sketchId: string, view: "draw" | "review"): Promise<string> };
+
   /** Overrides automatic detection (env SKETCHPAD_MODE). */
   forceMode?: "app" | "browser";
 }
@@ -61,13 +64,7 @@ export function createServer(options: ServerOptions): McpServer {
     return !ui?.mimeTypes?.includes(RESOURCE_MIME_TYPE);
   };
 
-  const openFallback = async (sketchId: string, view: "draw" | "review"): Promise<string> => {
-    const url = await fallback!.urlFor(sketchId, view);
-    const opened = openInBrowser(url);
-    return opened
-      ? `Opened in the user's browser. If nothing appeared, give them this link: ${url}`
-      : `Ask the user to open this link: ${url}`;
-  };
+  const openFallback = (sketchId: string, view: "draw" | "review") => fallback!.open(sketchId, view);
 
   registerAppTool(
     server,
@@ -89,7 +86,7 @@ export function createServer(options: ServerOptions): McpServer {
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
     },
     async ({ title, prompt }): Promise<CallToolResult> => {
-      const sketch = store.create(title?.trim() || "Sketch", prompt?.trim() || undefined);
+      const sketch = await store.create(title?.trim() || "Sketch", prompt?.trim() || undefined);
       const structuredContent = { sketchId: sketch.id, view: "draw" };
 
       if (useBrowser()) {
@@ -133,7 +130,7 @@ export function createServer(options: ServerOptions): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ sketchId, waitSeconds, afterVersion }): Promise<CallToolResult> => {
-      if (!store.get(sketchId)) return text(`Unknown sketchId "${sketchId}". Call open_sketchpad first.`, true);
+      if (!(await store.get(sketchId))) return text(`Unknown sketchId "${sketchId}". Call open_sketchpad first.`, true);
       const sketch = await store.waitForSubmission(sketchId, afterVersion, waitSeconds * 1000);
       if (!sketch) {
         return text(
@@ -193,11 +190,11 @@ export function createServer(options: ServerOptions): McpServer {
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
     },
     async ({ sketchId, summary, notes, addNodes, addEdges }): Promise<CallToolResult> => {
-      const existing = store.get(sketchId);
+      const existing = await store.get(sketchId);
       if (!existing) return text(`Unknown sketchId "${sketchId}".`, true);
       if (existing.status !== "submitted") return text("The user has not sent this sketch yet; there is nothing to annotate.", true);
 
-      store.annotate(sketchId, { ...(summary ? { summary } : {}), notes, addNodes, addEdges });
+      await store.annotate(sketchId, { ...(summary ? { summary } : {}), notes, addNodes, addEdges });
       const counts = `${notes.length} note(s), ${addNodes.length} suggested component(s), ${addEdges.length} suggested connection(s)`;
       const structuredContent = { sketchId, view: "review" };
 
@@ -232,7 +229,7 @@ export function createServer(options: ServerOptions): McpServer {
       _meta: { ui: { visibility: ["app"] } },
     },
     async ({ sketchId }): Promise<CallToolResult> => {
-      const sketch = store.get(sketchId);
+      const sketch = await store.get(sketchId);
       if (!sketch) return text(`Unknown sketchId "${sketchId}".`, true);
       const { png: _png, ...rest } = sketch;
       return text(JSON.stringify(rest));
@@ -255,7 +252,7 @@ export function createServer(options: ServerOptions): McpServer {
       } catch {
         return text("Invalid payload.", true);
       }
-      const updated = store.submit(sketchId, parsed);
+      const updated = await store.submit(sketchId, parsed);
       if (!updated) return text(`Unknown sketchId "${sketchId}".`, true);
       return text(JSON.stringify({ version: updated.version }));
     },

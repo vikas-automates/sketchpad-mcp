@@ -7,10 +7,15 @@ function quote(s: string): string {
 function describeRef(graph: SketchGraph, ref: string | undefined): string {
   if (!ref) return "(nothing — arrow end not attached)";
   const node = graph.nodes.find((n) => n.id === ref);
-  if (node) return `${node.id} ${node.label ? quote(node.label) : `(unlabeled ${node.shape})`}`;
+  if (node) return `${node.id} ${node.label ? quote(node.label) : unlabeled(node)}`;
   const group = graph.groups.find((g) => g.id === ref);
   if (group) return `${group.id} [boundary ${group.label ? quote(group.label) : "(unnamed)"}]`;
   return ref;
+}
+
+function unlabeled(node: SketchNode): string {
+  if (node.handwriting) return "(handwritten label: read it from the image)";
+  return node.handDrawn ? "(unlabeled hand-drawn shape)" : `(unlabeled ${node.shape})`;
 }
 
 function arrowFor(edge: SketchEdge): string {
@@ -25,7 +30,7 @@ function mermaidText(s: string): string {
 }
 
 function mermaidNode(node: SketchNode): string {
-  const text = mermaidText(node.label || `(unlabeled ${node.shape})`);
+  const text = mermaidText(node.label || unlabeled(node));
   if (node.kind === "database") return `${node.id}[("${text}")]`;
   if (node.kind === "queue") return `${node.id}[["${text}"]]`;
   if (node.kind === "client") return `${node.id}(["${text}"])`;
@@ -83,8 +88,10 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   out.push("", `## Components (${graph.nodes.length})`);
   if (!graph.nodes.length) out.push("- (none)");
   for (const n of graph.nodes) {
-    const parts = [`- ${n.id}: ${n.label ? quote(n.label) : `(unlabeled ${n.shape})`}`];
+    const parts = [`- ${n.id}: ${n.label ? quote(n.label) : unlabeled(n)}`];
     if (n.kind) parts.push(`[${n.kind}]`);
+    if (n.handDrawn && n.label) parts.push("(hand-drawn)");
+    if (n.label && n.handwriting) parts.push("(+ handwriting, see image)");
     if (n.groupId) parts.push(`in ${describeRef(graph, n.groupId)}`);
     out.push(parts.join(" "));
   }
@@ -97,7 +104,7 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
         ...graph.groups.filter((c) => c.parentId === g.id).map((c) => c.id),
       ];
       out.push(
-        `- ${g.id}: ${g.label ? quote(g.label) : "(unnamed)"}` +
+        `- ${g.id}: ${g.label ? quote(g.label) : g.handwriting ? "(handwritten name: read it from the image)" : "(unnamed)"}` +
           (g.parentId ? ` inside ${g.parentId}` : "") +
           ` — contains ${members.length ? members.join(", ") : "nothing"}`,
       );
@@ -107,7 +114,7 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   out.push("", `## Connections (${graph.edges.length})`);
   if (!graph.edges.length) out.push("- (none)");
   for (const e of graph.edges) {
-    const style = e.dashed ? " (dashed)" : "";
+    const style = (e.dashed ? " (dashed)" : "") + (e.handDrawn ? " (hand-drawn)" : "");
     const label = e.label ? ` : ${quote(e.label)}` : "";
     out.push(`- ${describeRef(graph, e.from)} ${arrowFor(e)} ${describeRef(graph, e.to)}${label}${style}`);
   }
@@ -121,7 +128,10 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   const dangling = graph.edges.filter((e) => !e.from || !e.to);
   const caveats: string[] = [];
   if (graph.freehandStrokes) {
-    caveats.push(`${graph.freehandStrokes} freehand stroke(s) are only visible in the image.`);
+    caveats.push(`${graph.freehandStrokes} freehand stroke(s) (handwriting or doodles) are only visible in the image.`);
+  }
+  if (graph.edges.some((e) => e.handDrawn && e.direction === "none")) {
+    caveats.push("Hand-drawn connections without a visible arrowhead are listed as undirected (---); check the image.");
   }
   if (isolated.length && graph.edges.length) {
     caveats.push(`Not connected to anything: ${isolated.map((n) => n.id).join(", ")}.`);

@@ -6,3 +6,5 @@ dist/
 dist-test/
 e2e-output/
 *.tgz
+src/worker/ui-html.generated.ts
+.wrangler/

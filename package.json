@@ -1,6 +1,6 @@
 {
   "name": "sketchpad-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
   "type": "module",
   "dependencies": {
@@ -14,6 +14,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261003.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.5",
@@ -25,7 +26,8 @@
     "typescript": "^5.9.3",
     "vite": "^6.4.3",
     "vite-plugin-singlefile": "^2.3.3",
-    "vitest": "^5.0.3"
+    "vitest": "^5.0.3",
+    "wrangler": "^4.147.0"
   },
   "description": "Sketch your mental model and send it to your AI. An MCP App sketchpad for Claude and other MCP clients that turns drawings into LLM-friendly structure.",
   "license": "MIT",
@@ -41,13 +43,15 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && node scripts/gen-worker-html.mjs && tsc -p tsconfig.worker.json",
     "start": "node dist/index.js",
     "start:http": "node dist/index.js --http",
     "dev:ui": "vite --config vite.config.ts --open /app.html",
     "build:test": "SKETCHPAD_BUNDLE_ALL=1 vite build && esbuild scripts/e2e-host/host.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=dist-test/host.js --log-level=warning && cp scripts/e2e-host/host.html dist-test/",
-    "e2e": "pnpm build && pnpm build:test && node scripts/e2e-browser.mjs && node scripts/e2e-app.mjs",
-    "mcpb": "pnpm build && npx -y @anthropic-ai/mcpb@2 pack . sketchpad.mcpb"
+    "e2e": "pnpm build && pnpm build:test && node scripts/e2e-browser.mjs && node scripts/e2e-app.mjs && node scripts/e2e-mobile.mjs && node scripts/e2e-worker.mjs",
+    "mcpb": "pnpm build && npx -y @anthropic-ai/mcpb@2 pack . sketchpad.mcpb",
+    "build:worker": "pnpm build && node scripts/gen-worker-html.mjs",
+    "deploy:worker": "pnpm build:worker && wrangler deploy"
   },
   "keywords": [
     "mcp",

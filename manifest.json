@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "sketchpad-mcp",
   "display_name": "Sketchpad",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Draw your mental model (system design, architecture, flows) and send it to Claude for feedback.",
   "long_description": "Opens a sketchpad right in the chat. Draw boxes and arrows (or use the system-design palette), press Send, and Claude receives both the image and an exact structured summary of your drawing (components, boundaries, connections, Mermaid). Claude can then draw its feedback back onto your sketch as notes and suggested components that you keep or delete. Runs locally; nothing is sent anywhere except to your own chat.",
   "author": { "name": "vikas-automates", "url": "https://github.com/vikas-automates" },
