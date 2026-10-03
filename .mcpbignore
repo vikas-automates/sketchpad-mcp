@@ -1,0 +1,14 @@
+node_modules/
+src/
+test/
+scripts/
+docs/
+dist-test/
+e2e-output/
+.github/
+*.ts
+tsconfig.json
+pnpm-lock.yaml
+.git/
+.gitignore
+*.mcpb

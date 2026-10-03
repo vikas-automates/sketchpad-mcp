@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.mcpb
+.DS_Store
+.vercel
+dist-test/
+e2e-output/
+*.tgz

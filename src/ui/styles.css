@@ -1,0 +1,93 @@
+/* Excalidraw's own UI styles, from the same CDN the library loads from. */
+@import url("https://esm.sh/@excalidraw/excalidraw@0.18.1/dist/prod/index.css");
+
+:root {
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #5f6368;
+  --border: #e3e3e3;
+  --accent: #6741d9;
+  --accent-fg: #ffffff;
+  --ok: #2f9e44;
+  --err: #c92a2a;
+  --hint-bg: #f3f0ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1e1e1e;
+    --fg: #ececec;
+    --muted: #a0a0a0;
+    --border: #3a3a3a;
+    --accent: #9775fa;
+    --hint-bg: #2b2540;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--fg);
+  background: transparent;
+}
+
+.host.page, .host.page #root { height: 100vh; }
+.host.page { height: 100vh; background: var(--bg); }
+.host.fullscreen { position: fixed; inset: 0; background: var(--bg); }
+.host.fullscreen .editor { height: 100% !important; }
+
+.status { padding: 16px; color: var(--muted); }
+.error { color: var(--err); }
+.ok { color: var(--ok); padding: 0 16px 12px; }
+
+button, .button {
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+button:hover:not(:disabled), .button:hover { border-color: var(--accent); }
+button:disabled { opacity: 0.6; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+
+/* Inline card */
+.card { background: var(--bg); border-radius: 12px; }
+.card-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 16px; }
+.card-title { font-weight: 600; font-size: 15px; }
+.card-sub { color: var(--muted); margin-top: 2px; }
+.preview { padding: 0 16px 12px; }
+.preview svg { width: 100%; height: auto; max-height: 420px; border: 1px solid var(--border); border-radius: 8px; }
+
+/* Editor */
+.editor { display: flex; flex-direction: column; height: 100vh; background: var(--bg); }
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  padding: 8px 10px; border-bottom: 1px solid var(--border);
+}
+.palette, .send { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.palette button { padding: 4px 10px; font-size: 13px; }
+.send input {
+  font: inherit; padding: 6px 10px; min-width: 220px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+}
+.banner { padding: 6px 12px; font-size: 13px; border-bottom: 1px solid var(--border); }
+.hint { background: var(--hint-bg); }
+.canvas { position: relative; flex: 1; min-height: 0; }
+
+/* Sent dialog (browser / standalone) */
+.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: grid; place-items: center; z-index: 10; }
+.dialog { background: var(--bg); color: var(--fg); border-radius: 12px; padding: 20px 22px; max-width: 460px; margin: 16px; }
+.dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.dialog p { margin: 0 0 16px; color: var(--muted); line-height: 1.45; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 640px) {
+  .send input { min-width: 0; flex: 1; }
+  .send { width: 100%; }
+}

@@ -1,0 +1,28 @@
+name: Release
+
+# Push a tag like v0.1.0 to publish a GitHub Release with the Claude Desktop bundle attached.
+# Uses only the built-in GITHUB_TOKEN: no secrets to configure.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm run mcpb
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: sketchpad.mcpb
+          generate_release_notes: true

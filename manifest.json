@@ -1,0 +1,27 @@
+{
+  "manifest_version": "0.3",
+  "name": "sketchpad-mcp",
+  "display_name": "Sketchpad",
+  "version": "0.1.0",
+  "description": "Draw your mental model (system design, architecture, flows) and send it to Claude for feedback.",
+  "long_description": "Opens a sketchpad right in the chat. Draw boxes and arrows (or use the system-design palette), press Send, and Claude receives both the image and an exact structured summary of your drawing (components, boundaries, connections, Mermaid). Claude can then draw its feedback back onto your sketch as notes and suggested components that you keep or delete. Runs locally; nothing is sent anywhere except to your own chat.",
+  "author": { "name": "vikas-automates", "url": "https://github.com/vikas-automates" },
+  "repository": { "type": "git", "url": "https://github.com/vikas-automates/sketchpad-mcp.git" },
+  "homepage": "https://github.com/vikas-automates/sketchpad-mcp",
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/dist/index.js"] }
+  },
+  "tools": [
+    { "name": "open_sketchpad", "description": "Open a sketchpad so the user can draw and send the drawing back." },
+    { "name": "get_sketch", "description": "Get the user's submitted drawing as an image plus a structured summary." },
+    { "name": "annotate_sketch", "description": "Draw feedback (notes, suggested components and connections) onto the user's sketch." }
+  ],
+  "prompts": [
+    { "name": "sketch", "description": "Open a sketchpad, draw your idea, and get feedback on it.", "arguments": ["topic"], "text": "I want to sketch ${arguments.topic}. Open the sketchpad so I can draw it, then review my mental model." }
+  ],
+  "keywords": ["sketch", "whiteboard", "diagram", "system design", "learning", "excalidraw", "mcp-app"],
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } },
+  "license": "MIT"
+}
