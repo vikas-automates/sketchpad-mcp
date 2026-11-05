@@ -84,7 +84,7 @@ Phones and the web app connect only to servers on the internet, so this needs a 
 
 **One-time setup for the repo owner (about 10 minutes):**
 
-1. In Cloudflare, open **Workers & Pages** once so your free `*.workers.dev` subdomain is created.
+1. In Cloudflare, open **Workers & Pages** and finish the onboarding, which asks you to pick your free `<name>.workers.dev` subdomain (e.g. `vikas`). The deploy fails with "You need to register a workers.dev subdomain" until you do.
 2. Create an API token: Cloudflare → My Profile → **API Tokens** → Create Token → template **Edit Cloudflare Workers** → Create. Copy it.
 3. Copy your **Account ID** (Workers & Pages overview page, right side).
 4. In GitHub: repo → Settings → Secrets and variables → Actions → **New repository secret**: add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
