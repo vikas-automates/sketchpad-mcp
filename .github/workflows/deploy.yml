@@ -81,3 +81,6 @@ jobs:
           done
           echo "### Connector URL: \`${{ steps.deploy.outputs.url }}/mcp\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Add it in claude.ai: Settings > Connectors > Add custom connector." >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.secrets.outputs.present == 'true'
+        name: Draw a 22-node diagram on the live Worker
+        run: node scripts/smoke-remote.mjs "${{ steps.deploy.outputs.url }}/mcp"
