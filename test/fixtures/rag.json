@@ -1,0 +1,256 @@
+{
+  "direction": "LR",
+  "groups": [
+    {
+      "id": "ingestion",
+      "label": "Ingestion Pipeline"
+    },
+    {
+      "id": "retrieval",
+      "label": "Retrieval + Generation"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "kb",
+      "label": "Knowledge Base",
+      "kind": "document",
+      "group": "ingestion"
+    },
+    {
+      "id": "extract",
+      "label": "Extraction",
+      "kind": "process",
+      "group": "ingestion"
+    },
+    {
+      "id": "chunk",
+      "label": "Chunking",
+      "kind": "process",
+      "group": "ingestion"
+    },
+    {
+      "id": "meta",
+      "label": "Generate Metadata",
+      "kind": "process",
+      "group": "ingestion"
+    },
+    {
+      "id": "tfidf_ingest",
+      "label": "TF-IDF (Sparse Vector)",
+      "kind": "service",
+      "group": "ingestion"
+    },
+    {
+      "id": "embed",
+      "label": "Embedding: FastAPI + bge-small-en-v1.5 (Dense Vector)",
+      "kind": "service",
+      "group": "ingestion"
+    },
+    {
+      "id": "point",
+      "label": "Store as Point",
+      "kind": "process",
+      "group": "ingestion"
+    },
+    {
+      "id": "qdrant_store",
+      "label": "Qdrant Vector Store",
+      "kind": "database",
+      "group": "ingestion"
+    },
+    {
+      "id": "users",
+      "label": "Users",
+      "kind": "client",
+      "group": "retrieval"
+    },
+    {
+      "id": "orch",
+      "label": "Orchestrator",
+      "kind": "service",
+      "group": "retrieval"
+    },
+    {
+      "id": "llm",
+      "label": "LLM",
+      "kind": "external",
+      "group": "retrieval"
+    },
+    {
+      "id": "tool",
+      "label": "Tool Plugin",
+      "kind": "service",
+      "group": "retrieval"
+    },
+    {
+      "id": "query",
+      "label": "Query",
+      "group": "retrieval"
+    },
+    {
+      "id": "embed_query",
+      "label": "Embedding (bge-small-en-v1.5)",
+      "kind": "service",
+      "group": "retrieval"
+    },
+    {
+      "id": "tfidf_query",
+      "label": "TF-IDF",
+      "kind": "service",
+      "group": "retrieval"
+    },
+    {
+      "id": "qdrant_search",
+      "label": "Qdrant (Cosine Similarity + BM25)",
+      "kind": "database",
+      "group": "retrieval"
+    },
+    {
+      "id": "rrf",
+      "label": "RRF",
+      "kind": "process",
+      "group": "retrieval"
+    },
+    {
+      "id": "topk2",
+      "label": "Top k x 2 Chunks",
+      "group": "retrieval"
+    },
+    {
+      "id": "adjacent",
+      "label": "Query Adjacent Chunks",
+      "kind": "process",
+      "group": "retrieval"
+    },
+    {
+      "id": "rerank",
+      "label": "Reranking (FastAPI + bge-reranker-base)",
+      "kind": "service",
+      "group": "retrieval"
+    },
+    {
+      "id": "topk",
+      "label": "Top k Chunks + JSON Metadata",
+      "group": "retrieval"
+    },
+    {
+      "id": "response",
+      "label": "Response",
+      "group": "retrieval"
+    }
+  ],
+  "edges": [
+    {
+      "from": "kb",
+      "to": "extract"
+    },
+    {
+      "from": "extract",
+      "to": "chunk"
+    },
+    {
+      "from": "chunk",
+      "to": "meta"
+    },
+    {
+      "from": "chunk",
+      "to": "tfidf_ingest"
+    },
+    {
+      "from": "chunk",
+      "to": "embed"
+    },
+    {
+      "from": "meta",
+      "to": "point"
+    },
+    {
+      "from": "tfidf_ingest",
+      "to": "point"
+    },
+    {
+      "from": "embed",
+      "to": "point"
+    },
+    {
+      "from": "point",
+      "to": "qdrant_store"
+    },
+    {
+      "from": "users",
+      "to": "orch",
+      "label": "question"
+    },
+    {
+      "from": "orch",
+      "to": "llm",
+      "bidirectional": true
+    },
+    {
+      "from": "orch",
+      "to": "tool",
+      "bidirectional": true
+    },
+    {
+      "from": "tool",
+      "to": "query"
+    },
+    {
+      "from": "query",
+      "to": "embed_query"
+    },
+    {
+      "from": "query",
+      "to": "tfidf_query"
+    },
+    {
+      "from": "embed_query",
+      "to": "qdrant_search",
+      "label": "dense"
+    },
+    {
+      "from": "tfidf_query",
+      "to": "qdrant_search",
+      "label": "sparse"
+    },
+    {
+      "from": "qdrant_search",
+      "to": "rrf"
+    },
+    {
+      "from": "rrf",
+      "to": "topk2"
+    },
+    {
+      "from": "topk2",
+      "to": "adjacent"
+    },
+    {
+      "from": "adjacent",
+      "to": "rerank"
+    },
+    {
+      "from": "rerank",
+      "to": "topk"
+    },
+    {
+      "from": "topk",
+      "to": "tool"
+    },
+    {
+      "from": "orch",
+      "to": "response"
+    },
+    {
+      "from": "response",
+      "to": "users"
+    },
+    {
+      "from": "embed_query",
+      "to": "embed",
+      "label": "same embedding service",
+      "style": "dashed"
+    }
+  ]
+}

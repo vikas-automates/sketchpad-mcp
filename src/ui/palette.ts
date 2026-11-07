@@ -26,6 +26,8 @@ const STYLE: Record<PaletteItem["kind"], Record<string, unknown>> = {
   cache: { type: "rectangle", backgroundColor: "#ffc9c9", roundness: { type: 3 } },
   external: { type: "rectangle", backgroundColor: "#e9ecef", strokeStyle: "dashed" },
   note: { type: "rectangle", backgroundColor: "#fff3bf" },
+  process: { type: "rectangle", backgroundColor: "#b2f2bb", roundness: { type: 3 } },
+  document: { type: "rectangle", backgroundColor: "#f8f9fa" },
   boundary: { type: "rectangle", backgroundColor: "transparent", strokeStyle: "dashed", strokeColor: "#868e96" },
 };
 

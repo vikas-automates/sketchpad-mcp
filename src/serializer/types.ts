@@ -13,7 +13,9 @@ export type NodeKind =
   | "queue"
   | "cache"
   | "external"
-  | "note";
+  | "note"
+  | "process"
+  | "document";
 
 export type NodeShape = "rectangle" | "ellipse" | "diamond";
 
@@ -31,6 +33,8 @@ export interface SketchNode {
   elementId: string;
   /** Drawn freehand (finger/pen) and recognized as a shape. */
   handDrawn?: boolean;
+  /** Set when the AI drew this node with draw_sketch: the id it used. */
+  llmId?: string;
   /** Freehand strokes inside it, most likely a handwritten label (only readable in the image). */
   handwriting?: boolean;
 }
@@ -58,6 +62,8 @@ export interface SketchGroup {
   parentId?: string;
   elementId: string;
   handwriting?: boolean;
+  /** Set when the AI drew this group with draw_sketch: the id it used. */
+  llmId?: string;
 }
 
 export interface SketchGraph {

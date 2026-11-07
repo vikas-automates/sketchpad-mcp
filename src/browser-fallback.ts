@@ -76,6 +76,13 @@ export class BrowserFallback {
       res.json({ ok: true, version: updated.version });
     });
 
+    app.post("/api/sketches/:id/snapshot", async (req, res) => {
+      if (!authorized(req)) return void res.status(403).json({ error: "forbidden" });
+      const { version, png } = req.body as { version?: number; png?: string };
+      if (typeof version !== "number" || typeof png !== "string") return void res.status(400).json({ error: "version and png are required" });
+      res.json({ stored: await this.store.snapshot(req.params.id, version, png) });
+    });
+
     return new Promise((resolve, reject) => {
       const server = app.listen(Number(process.env.SKETCHPAD_PORT ?? 0), "127.0.0.1", () => {
         const { port } = server.address() as AddressInfo;

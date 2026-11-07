@@ -1,9 +1,10 @@
 {
   "name": "sketchpad-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": false,
   "type": "module",
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.3",
     "@excalidraw/excalidraw": "0.18.1",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.0",
@@ -48,7 +49,7 @@
     "start:http": "node dist/index.js --http",
     "dev:ui": "vite --config vite.config.ts --open /app.html",
     "build:test": "SKETCHPAD_BUNDLE_ALL=1 vite build && esbuild scripts/e2e-host/host.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=dist-test/host.js --log-level=warning && cp scripts/e2e-host/host.html dist-test/",
-    "e2e": "pnpm build && pnpm build:test && node scripts/e2e-browser.mjs && node scripts/e2e-app.mjs && node scripts/e2e-mobile.mjs && node scripts/e2e-worker.mjs",
+    "e2e": "pnpm build && pnpm build:test && node scripts/e2e-browser.mjs && node scripts/e2e-app.mjs && node scripts/e2e-mobile.mjs && node scripts/e2e-draw.mjs && node scripts/e2e-worker.mjs",
     "mcpb": "pnpm build && npx -y @anthropic-ai/mcpb@2 pack . sketchpad.mcpb",
     "build:worker": "pnpm build && node scripts/gen-worker-html.mjs",
     "deploy:worker": "pnpm build:worker && wrangler deploy"

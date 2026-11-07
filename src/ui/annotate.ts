@@ -118,7 +118,7 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
   const resolve = (ref: string | undefined): Box | undefined => {
     if (!ref) return undefined;
     const r = ref.trim();
-    const node = graph.nodes.find((n) => n.id === r) ?? graph.groups.find((g) => g.id === r);
+    const node = graph.nodes.find((n) => n.id === r || n.llmId === r) ?? graph.groups.find((g) => g.id === r || g.llmId === r);
     if (node) return boxOf(byId.get(node.elementId)!);
     const edge = graph.edges.find((e) => e.id === r);
     if (edge) {
@@ -139,7 +139,7 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
   };
 
   // 1. Suggested components, placed next to what they relate to without overlapping anything.
-  annotations.addNodes.forEach((node, i) => {
+  annotations.addNodes.forEach((node) => {
     const anchor = resolve(node.near);
     const candidates: Box[] = [];
     if (anchor) {
@@ -151,9 +151,10 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
       candidates.push(below, right, above, left);
     }
     // Fallback: a row under the whole sketch.
-    for (let k = 0; k < 12; k++) {
-      const x = scene.x1 + ((i + k) % 6) * (NODE_W + 40);
-      const y = scene.y2 + 110 + Math.floor((i + k) / 6) * (NODE_H + 40);
+    // Fallback: a grid under the whole sketch, enough slots for the maximum number of suggestions.
+    for (let k = 0; k < 60; k++) {
+      const x = scene.x1 + (k % 6) * (NODE_W + 40);
+      const y = scene.y2 + 110 + Math.floor(k / 6) * (NODE_H + 40);
       candidates.push({ x1: x, y1: y, x2: x + NODE_W, y2: y + NODE_H });
     }
     const spot = candidates.find((c) => !occupied.some((o) => overlaps(c, o))) ?? candidates[candidates.length - 1];

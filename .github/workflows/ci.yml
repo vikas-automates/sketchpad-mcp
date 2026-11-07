@@ -24,6 +24,7 @@ jobs:
       - run: node scripts/e2e-browser.mjs
       - run: node scripts/e2e-app.mjs
       - run: node scripts/e2e-mobile.mjs
+      - run: node scripts/e2e-draw.mjs
       - run: node scripts/e2e-worker.mjs
       - uses: actions/upload-artifact@v7
         if: always()

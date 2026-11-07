@@ -37,18 +37,65 @@ export class SketchStore {
   async submit(id: string, payload: SubmitPayload): Promise<StoredSketch | undefined> {
     const sketch = await this.get(id);
     if (!sketch) return undefined;
+    const { baseVersion, ...rest } = payload;
+    // The AI may have drawn while the user's editor was open: keep what it drew after the editor loaded.
+    const sent = new Set((rest.elements as { id: string }[]).map((el) => el.id));
+    const drawnSince = ((sketch.elements ?? []) as { id: string; customData?: Record<string, unknown> }[]).filter(
+      (el) =>
+        baseVersion !== undefined &&
+        el.customData?.sketchpadRole === "llm-drawn" &&
+        Number(el.customData.drawnAtVersion) > baseVersion &&
+        !sent.has(el.id),
+    );
     const updated: StoredSketch = {
       ...sketch,
-      ...payload,
+      ...rest,
+      elements: [...rest.elements, ...drawnSince],
       status: "submitted",
       version: sketch.version + 1,
+      pngVersion: sketch.version + 1,
+      lastChangedBy: "user",
       updatedAt: new Date().toISOString(),
     };
     // A new version from the user replaces the feedback drawn on the old one.
     delete updated.annotations;
     await this.repo.save(updated);
-    for (const notify of this.waiters.get(id) ?? []) notify(updated);
+    this.notify(updated);
     return updated;
+  }
+
+  /** A new version made by the AI (draw_sketch / clear_sketch). The UI renders its PNG later. */
+  async setElements(
+    id: string,
+    change: { elements: unknown[]; summary: string; graph: StoredSketch["graph"] },
+  ): Promise<StoredSketch | undefined> {
+    const sketch = await this.get(id);
+    if (!sketch) return undefined;
+    const updated: StoredSketch = {
+      ...sketch,
+      ...change,
+      version: sketch.version + 1,
+      lastChangedBy: "ai",
+      updatedAt: new Date().toISOString(),
+    };
+    delete updated.png;
+    delete updated.pngVersion;
+    delete updated.annotations;
+    await this.repo.save(updated);
+    this.notify(updated);
+    return updated;
+  }
+
+  /** Attach the UI's rendering of `version`, if that is still the latest version. */
+  async snapshot(id: string, version: number, png: string): Promise<boolean> {
+    const sketch = await this.get(id);
+    if (!sketch || sketch.version !== version) return false;
+    await this.repo.save({ ...sketch, png, pngVersion: version });
+    return true;
+  }
+
+  private notify(sketch: StoredSketch) {
+    for (const wake of this.waiters.get(sketch.id) ?? []) wake(sketch);
   }
 
   async annotate(id: string, annotations: Annotations): Promise<StoredSketch | undefined> {

@@ -7,18 +7,39 @@ import {
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { applyDraw, clearDrawn } from "./drawing/draw.js";
+import { diagramShape, drawSketchShape } from "./drawing/schema.js";
+import type { DrawInput, El } from "./drawing/types.js";
+import { graphFromElements, toSummary, type DrawElement } from "./serializer/index.js";
 import { UI_RESOURCE_URI, type StoredSketch, type SubmitPayload } from "./shared.js";
 import type { SketchStore } from "./store.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 const MAX_PAYLOAD_BYTES = 20 * 1024 * 1024;
-const NODE_KINDS = ["client", "service", "database", "queue", "cache", "external", "note"] as const;
+const NODE_KINDS = ["client", "service", "database", "queue", "cache", "external", "note", "process", "document"] as const;
 
 const INSTRUCTIONS = `Sketchpad lets the user draw instead of type: a system design, architecture, data flow, or any mental model.
 - Call open_sketchpad only when the user asks to sketch/draw/whiteboard, or agrees when you offer it.
 - A submitted sketch arrives as a structured summary (components n1.., boundaries g1.., connections e1.., Mermaid) plus an image when the client supports it. Trust the structure for what is connected; use the image for anything drawn freehand.
-- Give feedback on the user's mental model, then use annotate_sketch to pin your key points directly on their drawing.`;
+- Give feedback on the user's mental model, then use annotate_sketch to pin your key points directly on their drawing.
+- To draw a diagram yourself (when asked to draw/diagram something, or to show a corrected design), use draw_sketch, or pass nodes/edges/groups to open_sketchpad. Every change by you or the user creates a new version; get_sketch with afterVersion waits for a newer one.`;
+
+const DRAW_DESCRIPTION = `Draw a complete diagram (architecture, data flow, pipeline) onto a sketch in one call. Nodes are auto-laid out (direction LR or TB) as solid, labeled shapes; edges are arrows glued to them; groups are labeled boundary boxes around their members. Everything you draw is editable and deletable by the user, and appears in get_sketch like hand-drawn parts.
+- Needs a sketchId from open_sketchpad (which also accepts nodes/edges/groups to open pre-drawn).
+- mode "append" (default) adds to the canvas; re-sending a node id updates that node instead of duplicating it. mode "replace" redraws your diagram from scratch; the user's own drawing is never removed.
+- Edge endpoints: node ids from this call, ids you drew earlier, or the user's components by get_sketch id (n1, n2...).
+- Group membership: set node.group, or list ids in group.nodeIds. A group may contain other groups (one level).
+- Keep labels short (max 120 chars, wraps automatically, "\n" forces a line break). Up to 100 nodes and 200 edges per call.
+- Problems (unknown ids, duplicates) do not fail the call: that item is skipped and listed in warnings. Check them.
+Example:
+{"sketchId":"abc123def456","direction":"LR",
+ "nodes":[{"id":"user","label":"User","kind":"client"},
+          {"id":"api","label":"API Gateway","kind":"service","group":"backend"},
+          {"id":"db","label":"Postgres","kind":"database","group":"backend"}],
+ "edges":[{"from":"user","to":"api","label":"HTTPS"},{"from":"api","to":"db","label":"SQL"}],
+ "groups":[{"id":"backend","label":"Backend (VPC)"}]}
+Returns {sketchId, version, nodeCount, edgeCount, warnings}. The drawing is a new version: to wait for the user's edits to it, call get_sketch with afterVersion set to that version.`;
 
 export interface ServerOptions {
   store: SketchStore;
@@ -41,16 +62,38 @@ const text = (t: string, isError = false): CallToolResult => ({
 
 function sketchForModel(sketch: StoredSketch): CallToolResult {
   const content: CallToolResult["content"] = [];
-  if (sketch.png) content.push({ type: "image", data: sketch.png, mimeType: "image/png" });
+  // Older sketches have no pngVersion; their PNG always matches.
+  const imageCurrent = sketch.png && (sketch.pngVersion === undefined || sketch.pngVersion === sketch.version);
+  if (imageCurrent) content.push({ type: "image", data: sketch.png!, mimeType: "image/png" });
+  const byAi = sketch.lastChangedBy === "ai";
   content.push({
     type: "text",
     text:
-      `sketchId: ${sketch.id} (version ${sketch.version})\n\n${sketch.summary ?? "(no summary)"}\n\n` +
-      `Next: give feedback on the user's mental model. To mark up their drawing, call annotate_sketch ` +
-      `with sketchId "${sketch.id}" and refer to parts by id (n1, g1, e1) or label.`,
+      `sketchId: ${sketch.id} (version ${sketch.version}, last changed by ${byAi ? "you (the AI)" : "the user"})\n\n` +
+      `${sketch.summary ?? "(no summary)"}\n\n` +
+      (imageCurrent ? "" : "(No image of this version yet: the canvas renders it when opened. The structure above is exact.)\n\n") +
+      (byAi
+        ? `This version is your own drawing. To wait for the user's changes, call get_sketch with afterVersion ${sketch.version}.`
+        : `Next: give feedback on the user's mental model. To mark up their drawing, call annotate_sketch ` +
+          `with sketchId "${sketch.id}" and refer to parts by id (n1, g1, e1) or label.`),
   });
   return { content };
 }
+
+/** Apply a draw_sketch-style change and store it as a new version made by the AI. */
+async function drawAndStore(store: SketchStore, sketch: StoredSketch, input: DrawInput) {
+  const result = applyDraw((sketch.elements ?? []) as El[], input, sketch.version + 1);
+  const graph = graphFromElements(result.elements as DrawElement[]);
+  const updated = await store.setElements(sketch.id, {
+    elements: result.elements,
+    graph,
+    summary: toSummary(graph, { title: sketch.title }),
+  });
+  return { result, version: updated!.version };
+}
+
+const hasDiagram = (d: { nodes?: unknown[]; edges?: unknown[]; groups?: unknown[] }) =>
+  Boolean(d.nodes?.length || d.edges?.length || d.groups?.length);
 
 export function createServer(options: ServerOptions): McpServer {
   const { store, loadHtml, fallback, forceMode } = options;
@@ -73,7 +116,9 @@ export function createServer(options: ServerOptions): McpServer {
       title: "Open sketchpad",
       description:
         "Open a sketchpad where the user can draw (system design, architecture, flow, mental model) and send the drawing back to you. " +
-        "Use only when the user asks to sketch/draw, or accepts your offer to. After calling it, stop and wait for the drawing.",
+        "Use when the user asks to sketch/draw, accepts your offer to, or asks you to draw a diagram for them. " +
+        "Optionally pass nodes/edges/groups/direction (same format as draw_sketch) to open it with your diagram already drawn. " +
+        "After calling it, stop and wait for the user.",
       inputSchema: {
         title: z.string().max(80).optional().describe("Short title, e.g. 'URL shortener design'."),
         prompt: z
@@ -81,29 +126,38 @@ export function createServer(options: ServerOptions): McpServer {
           .max(200)
           .optional()
           .describe("One-line instruction shown above the canvas, e.g. 'Draw how a request flows from the user to the database'."),
+        ...diagramShape,
       },
       annotations: { readOnlyHint: false, openWorldHint: false },
       _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
     },
-    async ({ title, prompt }): Promise<CallToolResult> => {
-      const sketch = await store.create(title?.trim() || "Sketch", prompt?.trim() || undefined);
+    async ({ title, prompt, direction, nodes, edges, groups }): Promise<CallToolResult> => {
+      let sketch = await store.create(title?.trim() || "Sketch", prompt?.trim() || undefined);
+      let drawn = "";
+      if (hasDiagram({ nodes, edges, groups })) {
+        const { result, version } = await drawAndStore(store, sketch, { mode: "replace", direction, nodes, edges, groups });
+        sketch = (await store.get(sketch.id))!;
+        drawn =
+          ` It opens with your diagram (version ${version}: ${result.nodeCount} nodes, ${result.edgeCount} edges).` +
+          (result.warnings.length ? ` Warnings: ${result.warnings.join(" ")}` : "");
+      }
       const structuredContent = { sketchId: sketch.id, view: "draw" };
 
       if (useBrowser()) {
         const how = await openFallback(sketch.id, "draw");
         return {
           ...text(
-            `Sketchpad opened (sketchId: ${sketch.id}). ${how}\n` +
-              `Next: tell the user to draw and press "Send sketch", then call get_sketch with sketchId "${sketch.id}". ` +
-              `It waits for the drawing; if it returns "pending", call it again.`,
+            `Sketchpad opened (sketchId: ${sketch.id}).${drawn} ${how}\n` +
+              `Next: tell the user to draw and press "Send sketch", then call get_sketch with sketchId "${sketch.id}"` +
+              `${sketch.version ? ` and afterVersion ${sketch.version}` : ""}. It waits for the drawing; if it returns "pending", call it again.`,
           ),
           structuredContent,
         };
       }
       return {
         ...text(
-          `The sketchpad is open in the chat (sketchId: ${sketch.id}). The user's drawing will arrive as their next message, ` +
-            `so do not call get_sketch now. End your turn with one short sentence inviting them to draw and press "Send sketch".`,
+          `The sketchpad is open in the chat (sketchId: ${sketch.id}).${drawn} The user's drawing will arrive as their next message, ` +
+            `so do not call get_sketch now. End your turn with one short sentence inviting them to draw (or edit) and press "Send sketch".`,
         ),
         structuredContent,
       };
@@ -115,8 +169,9 @@ export function createServer(options: ServerOptions): McpServer {
     {
       title: "Get sketch",
       description:
-        "Get the user's submitted drawing: an image plus a structured summary (components, boundaries, connections, Mermaid). " +
-        "Waits up to waitSeconds for the user to press 'Send sketch'.",
+        "Get the latest version of a sketch, drawn by the user or by you: a structured summary (components, boundaries, connections, Mermaid) " +
+        "plus an image when one has been rendered. Waits up to waitSeconds for a version newer than afterVersion " +
+        "(e.g. for the user to press 'Send sketch').",
       inputSchema: {
         sketchId: z.string().describe("The sketchId returned by open_sketchpad."),
         waitSeconds: z.number().int().min(0).max(600).default(50).describe("How long to wait for a submission (default 50)."),
@@ -173,7 +228,7 @@ export function createServer(options: ServerOptions): McpServer {
               near: ref.optional().describe("Id or label of the component to place it next to."),
             }),
           )
-          .max(8)
+          .max(40)
           .default([]),
         addEdges: z
           .array(
@@ -183,7 +238,7 @@ export function createServer(options: ServerOptions): McpServer {
               label: z.string().max(60).optional(),
             }),
           )
-          .max(12)
+          .max(60)
           .default([]),
       },
       annotations: { readOnlyHint: false, openWorldHint: false },
@@ -192,7 +247,7 @@ export function createServer(options: ServerOptions): McpServer {
     async ({ sketchId, summary, notes, addNodes, addEdges }): Promise<CallToolResult> => {
       const existing = await store.get(sketchId);
       if (!existing) return text(`Unknown sketchId "${sketchId}".`, true);
-      if (existing.status !== "submitted") return text("The user has not sent this sketch yet; there is nothing to annotate.", true);
+      if (!existing.version || !(existing.elements ?? []).length) return text("The sketch is empty; there is nothing to annotate yet.", true);
 
       await store.annotate(sketchId, { ...(summary ? { summary } : {}), notes, addNodes, addEdges });
       const counts = `${notes.length} note(s), ${addNodes.length} suggested component(s), ${addEdges.length} suggested connection(s)`;
@@ -215,6 +270,77 @@ export function createServer(options: ServerOptions): McpServer {
         ),
         structuredContent,
       };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "draw_sketch",
+    {
+      title: "Draw on sketch",
+      description: DRAW_DESCRIPTION,
+      inputSchema: drawSketchShape,
+      annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
+      _meta: { ui: { resourceUri: UI_RESOURCE_URI } },
+    },
+    async ({ sketchId, mode, direction, nodes, edges, groups }): Promise<CallToolResult> => {
+      const sketch = await store.get(sketchId);
+      if (!sketch) return text(`Unknown sketchId "${sketchId}". Call open_sketchpad first (it can draw the diagram too).`, true);
+      if (mode === "append" && !hasDiagram({ nodes, edges, groups })) {
+        return text("Nothing to draw: pass nodes, edges or groups (or mode \"replace\" with none, or clear_sketch, to remove your drawing).", true);
+      }
+      const { result, version } = await drawAndStore(store, sketch, { mode, direction, nodes, edges, groups });
+      const structuredContent = {
+        sketchId,
+        version,
+        nodeCount: result.nodeCount,
+        edgeCount: result.edgeCount,
+        warnings: result.warnings,
+        totalNodes: result.totalNodes,
+        totalEdges: result.totalEdges,
+      };
+      let next =
+        `Drawn as version ${version}. The user can edit it; to wait for their changes call get_sketch with afterVersion ${version}.`;
+      if (useBrowser()) next += ` ${await openFallback(sketchId, "draw")}`;
+      return {
+        content: [
+          { type: "text", text: JSON.stringify(structuredContent) },
+          { type: "text", text: next },
+        ],
+        structuredContent: { ...structuredContent, view: "draw" },
+      };
+    },
+  );
+
+  server.registerTool(
+    "clear_sketch",
+    {
+      title: "Clear sketch",
+      description:
+        "Remove what you drew with draw_sketch (scope \"llm_drawn\", the default), or everything on the canvas including the user's own drawing " +
+        "(scope \"all\": only when the user asks for a blank canvas). Creates a new version and returns its number.",
+      inputSchema: {
+        sketchId: z.string().min(1),
+        scope: z.enum(["llm_drawn", "all"]).default("llm_drawn"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async ({ sketchId, scope }): Promise<CallToolResult> => {
+      const sketch = await store.get(sketchId);
+      if (!sketch) return text(`Unknown sketchId "${sketchId}".`, true);
+      const before = (sketch.elements ?? []) as El[];
+      const elements = scope === "all" ? [] : clearDrawn(before);
+      const graph = graphFromElements(elements as DrawElement[]);
+      const nodesBefore = graphFromElements(before as DrawElement[]).nodes.length;
+      const updated = await store.setElements(sketchId, { elements, graph, summary: toSummary(graph, { title: sketch.title }) });
+      const result = {
+        sketchId,
+        version: updated!.version,
+        scope,
+        removedElements: before.length - elements.length,
+        removedNodes: nodesBefore - graph.nodes.length,
+      };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
     },
   );
 
@@ -258,11 +384,24 @@ export function createServer(options: ServerOptions): McpServer {
     },
   );
 
+  const snapshotTool = registerAppTool(
+    server,
+    "sketchpad_snapshot",
+    {
+      description: "Store the canvas' rendering of a version the AI drew (UI only).",
+      inputSchema: { sketchId: z.string(), version: z.number().int().min(1), png: z.string().max(MAX_PAYLOAD_BYTES) },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async ({ sketchId, version, png }): Promise<CallToolResult> =>
+      text(JSON.stringify({ stored: await store.snapshot(sketchId, version, png) })),
+  );
+
   // Clients without MCP Apps support would show the UI-only tools to the model; hide them there.
   server.server.oninitialized = () => {
     if (useBrowser()) {
       loadTool.disable();
       submitTool.disable();
+      snapshotTool.disable();
     }
   };
 

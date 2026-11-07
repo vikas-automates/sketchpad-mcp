@@ -20,20 +20,26 @@ export interface Annotations {
 
 export type SketchStatus = "open" | "submitted";
 
+/** Who made the latest version: the user (Send sketch) or the AI (draw_sketch / clear_sketch). */
+export type ChangedBy = "user" | "ai";
+
 export interface StoredSketch {
   id: string;
   title: string;
   /** Instruction shown above the canvas, e.g. "Draw how a request flows through your system". */
   prompt?: string;
   status: SketchStatus;
-  /** Increments every time the user sends (a new version of) the sketch. */
+  /** Increments on every change: the user sending the sketch, or the AI drawing/clearing it. */
   version: number;
+  lastChangedBy?: ChangedBy;
   createdAt: string;
   updatedAt: string;
   /** Raw Excalidraw elements of the latest submission. */
   elements?: unknown[];
   /** Base64 PNG (no data: prefix) of the latest submission. */
   png?: string;
+  /** Version the PNG shows. The UI renders one after the AI draws (the server cannot). */
+  pngVersion?: number;
   summary?: string;
   graph?: SketchGraph;
   annotations?: Annotations;
@@ -45,6 +51,8 @@ export interface SubmitPayload {
   png: string;
   summary: string;
   graph: SketchGraph;
+  /** Version the editor loaded; anything the AI drew after it is merged in, not lost. */
+  baseVersion?: number;
 }
 
 /** Config the local browser fallback injects into the page. */

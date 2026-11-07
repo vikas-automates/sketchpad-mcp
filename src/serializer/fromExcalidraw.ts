@@ -45,6 +45,8 @@ const NODE_KINDS = new Set<NodeKind>([
   "cache",
   "external",
   "note",
+  "process",
+  "document",
 ]);
 
 /** How far (px) outside a shape an unbound arrow end may land and still count as attached. */
@@ -53,6 +55,12 @@ const SNAP_DISTANCE = 24;
 const EDGE_LABEL_DISTANCE = 30;
 
 /** Elements the sketchpad itself added as AI feedback, which are not part of the user's model. */
+/** The id draw_sketch gave an element, when the AI drew it. */
+function llmIdOf(el: DrawElement): string | undefined {
+  const cd = el.customData;
+  return cd?.sketchpadRole === "llm-drawn" && typeof cd.llmId === "string" ? cd.llmId : undefined;
+}
+
 export function isAiNote(el: DrawElement): boolean {
   return el.customData?.sketchpadRole === "ai-note";
 }
@@ -268,6 +276,8 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     const parentId = enclosingGroup(el);
     if (parentId) group.parentId = parentId;
     if (inked.has(el.id)) group.handwriting = true;
+    const llmId = llmIdOf(el);
+    if (llmId) group.llmId = llmId;
     return group;
   });
 
@@ -284,6 +294,8 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     if (groupId) node.groupId = groupId;
     if (ink.handDrawn.has(el.id)) node.handDrawn = true;
     if (inked.has(el.id)) node.handwriting = true;
+    const llmId = llmIdOf(el);
+    if (llmId) node.llmId = llmId;
     return node;
   });
 

@@ -108,10 +108,40 @@ Any other remote MCP client can use the same URL.
 | --- | --- | --- |
 | `open_sketchpad` | model | Opens a sketchpad (optional `title`, one-line `prompt`). |
 | `get_sketch` | model | Returns the image + structured summary. Waits up to `waitSeconds` for the user to press Send (used by CLI clients). |
-| `annotate_sketch` | model | Draws feedback on the sketch: `notes` (pinned to `n1`/`g1`/`e1` or a label), `addNodes`, `addEdges`, `summary`. |
+| `annotate_sketch` | model | Draws feedback on the sketch: `notes` (pinned to `n1`/`g1`/`e1` or a label), up to 40 `addNodes`, 60 `addEdges` (dashed = "suggested"), `summary`. |
+| `draw_sketch` | model | Draws a whole diagram with automatic layout. See below. |
+| `clear_sketch` | model | Removes what the AI drew (`scope: "llm_drawn"`, default) or everything (`"all"`). |
 | `sketch` (prompt) | user | "Open a sketchpad so I can draw X and review it." |
 
-Two more tools (`sketchpad_load`, `sketchpad_submit`) are used only by the sketchpad UI and are hidden from the model.
+Three more tools (`sketchpad_load`, `sketchpad_submit`, `sketchpad_snapshot`) are used only by the sketchpad UI and are hidden from the model.
+
+### Drawing diagrams (`draw_sketch`)
+
+The model describes a graph; the server lays it out (dagre) and draws real, editable shapes: solid boxes and arrows, labels wrapped to fit (never cut), dashed group boundaries.
+
+```json
+{
+  "sketchId": "abc123", "mode": "append", "direction": "LR",
+  "nodes": [
+    { "id": "user", "label": "User", "kind": "client" },
+    { "id": "api", "label": "API Gateway", "kind": "service", "group": "backend" },
+    { "id": "db", "label": "Postgres", "kind": "database", "group": "backend" }
+  ],
+  "edges": [
+    { "from": "user", "to": "api", "label": "HTTPS" },
+    { "from": "api", "to": "db", "style": "dashed", "bidirectional": true }
+  ],
+  "groups": [{ "id": "backend", "label": "Backend", "style": "dashed" }]
+}
+```
+
+- **Limits:** 100 nodes, 200 edges, 30 groups per call; labels up to 120 characters (`\n` for line breaks). `kind`: box, client, service, database, queue, cache, external, note, process, document. `x`/`y` pin a node; otherwise it is auto-placed. Groups can nest one level (`nodeIds` may list nodes or groups).
+- **Ids are stable:** drawing the same `id` again updates that node in place. Edges may point at nodes from earlier calls, or at the user's own shapes by their `get_sketch` id (`n3`).
+- **`mode`:** `append` (default) adds to the canvas without overlapping anything; if the user moved nothing, the whole AI diagram is re-laid out together. `replace` removes the AI's earlier drawing first. The user's own strokes are never touched by either.
+- **Bad input** is rejected with a clear message (unknown field, empty id, too-long label). Problems that only affect part of the diagram (an edge to an unknown node, a duplicate id, a self-loop) skip that part and come back in `warnings`.
+- **Returns** `{ sketchId, version, nodeCount, edgeCount, warnings }`. Every AI change bumps `version`, so `get_sketch({ afterVersion })` sees it; `get_sketch` lists AI nodes with their ids and says who changed the sketch last.
+- `open_sketchpad` takes the same `nodes` / `edges` / `groups` / `direction`, to open a sketchpad with a diagram already on it.
+- **Readability:** the editor zooms to fit, but never below 60% (labels stay about 10 px or larger). A wide diagram opens at its left edge; **Shift+1** shows all of it. The image the model gets is always the whole diagram.
 
 ## Privacy
 
@@ -126,13 +156,13 @@ Two more tools (`sketchpad_load`, `sketchpad_submit`) are used only by the sketc
 - Whether the **image** reaches the model in-chat depends on the client (the structured summary always does). If the model can't see the image, it can call `get_sketch`.
 - Handwriting is not converted to text. It is only in the image, and the summary points the model at it.
 - Hand-drawn arrows without a visible head are listed as undirected.
-- The hosted Worker uses the Cloudflare free plan (10 ms CPU per request). Very large sketches could hit that limit; the $5/month plan removes it.
+- The hosted Worker uses the Cloudflare free plan (10 ms CPU per request, with some leeway for occasional spikes). Auto-layout of a ~20-node diagram takes roughly 15-25 ms of CPU, so large `draw_sketch` calls can exceed it; if they start failing on your Worker, the $5/month plan removes the limit.
 
 ## Development
 
 ```bash
 pnpm install
-pnpm test        # unit tests (drawing -> structure, feedback layout)
+pnpm test        # unit tests (drawing -> structure, feedback layout, draw_sketch layout)
 pnpm build       # dist/app.html (UI, single file) + dist/index.js (server, single file)
 pnpm e2e         # end-to-end: real MCP client + headless Chromium: browser, in-chat and phone flows, on Node and on the Worker (wrangler dev)
 pnpm run deploy:worker  # deploy the Worker yourself (needs `wrangler login`); CI does this on push when secrets are set
@@ -145,6 +175,7 @@ Code map:
 ```text
 src/serializer/   drawing -> graph -> summary + Mermaid (pure, no dependencies)
 src/serializer/recognizeInk.ts   finger strokes -> components and connections
+src/drawing/      draw_sketch: schema, text measuring, dagre layout, Excalidraw elements
 src/server.ts     MCP tools, UI resource, prompt; picks in-chat vs browser per client
 src/worker/       Cloudflare Worker entry + Durable Object storage (hosted mode)
 src/browser-fallback.ts   localhost page for clients without MCP Apps

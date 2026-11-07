@@ -4,6 +4,7 @@ import {
   Excalidraw,
   exportToBlob,
   exportToSvg,
+  restoreElements,
   WelcomeScreen,
 } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -74,6 +75,52 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 const userElements = (elements: readonly El[]) => withoutAiNotes(elements.filter((el) => !el.isDeleted) as DrawElement[]) as El[];
 
+/** Below this zoom, 16px labels drop under ~10px on screen. */
+const MIN_READABLE_ZOOM = 0.6;
+
+/**
+ * Zoom to fit the whole drawing (never above 100%). A diagram too big to fit at a readable size
+ * opens at MIN_READABLE_ZOOM, anchored at its start (top-left), and the user can press Shift+1 to
+ * see it all; the inline card's preview already shows the whole thing.
+ */
+function zoomToFitReadable(api: ExcalidrawImperativeAPI) {
+  const els = api.getSceneElements().filter((el: El) => !el.isDeleted);
+  if (!els.length) return;
+  const xs = els.flatMap((el: El) => (el.points?.length ? el.points.map((p: number[]) => el.x + p[0]) : [el.x, el.x + el.width]));
+  const ys = els.flatMap((el: El) => (el.points?.length ? el.points.map((p: number[]) => el.y + p[1]) : [el.y, el.y + el.height]));
+  const box = { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+  const s = api.getAppState();
+  const fit = Math.min((s.width * 0.92) / (box.x2 - box.x1 || 1), (s.height * 0.92) / (box.y2 - box.y1 || 1), 1);
+  if (fit >= MIN_READABLE_ZOOM) {
+    api.scrollToContent(undefined, { fitToViewport: true, viewportZoomFactor: 0.92, maxZoom: 1, animate: false });
+    return;
+  }
+  const zoom = MIN_READABLE_ZOOM;
+  const fitsVertically = (box.y2 - box.y1) * zoom < s.height * 0.92;
+  api.updateScene({
+    appState: {
+      zoom: { value: zoom },
+      scrollX: 40 / zoom - box.x1,
+      scrollY: fitsVertically ? (s.height / zoom - (box.y2 - box.y1)) / 2 - box.y1 : 90 / zoom - box.y1,
+    } as never,
+    captureUpdate: CaptureUpdateAction.NEVER,
+  });
+  api.setToast({ message: "Large diagram: zoomed to a readable size. Press Shift+1 to see all of it.", duration: 6000, closable: true });
+}
+
+async function renderPng(elements: readonly El[], files: unknown): Promise<string> {
+  const blob = await exportToBlob({
+    elements: elements as never,
+    // 2x so labels stay legible for vision models; capped by maxWidthOrHeight.
+    appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false, exportScale: 2 },
+    files: files as never,
+    mimeType: "image/png",
+    maxWidthOrHeight: 2000,
+    exportPadding: 24,
+  });
+  return blobToBase64(blob);
+}
+
 function Preview({ elements }: { elements: readonly El[] }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -129,7 +176,10 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
     (async () => {
       try {
         const loaded = await bridge.load(sketchId);
-        let start: El[] = (loaded.elements as El[] | undefined) ?? readDraft(sketchId) ?? [];
+        // Elements the AI drew are generated on the server: let Excalidraw repair/complete them.
+        let start: El[] = loaded.elements
+          ? (restoreElements(loaded.elements as never, null, { repairBindings: true }) as El[])
+          : (readDraft(sketchId) ?? []);
         if (view === "review" && loaded.annotations && loaded.elements) {
           await fontsReady();
           const overlay = convertToExcalidrawElements(buildAnnotationSkeletons(loaded.elements as DrawElement[], loaded.annotations) as never[]);
@@ -140,6 +190,13 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
         setInitialElements(start);
         setElements(start);
         setEditorKey((k) => k + 1);
+        // The server cannot render images: give versions the AI drew a PNG for get_sketch.
+        const live = start.filter((el) => !el.isDeleted);
+        if (loaded.version > 0 && loaded.pngVersion !== loaded.version && live.length) {
+          await fontsReady();
+          const png = await renderPng(withoutAiNotes(live as DrawElement[]) as El[], null);
+          if (!cancelled) await bridge.snapshot(loaded.id, loaded.version, png).catch(() => {});
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       }
@@ -231,17 +288,10 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
       await fontsReady();
       const graph = graphFromElements(els as DrawElement[]);
       const summary = toSummary(graph, { title: sketch.title, userNote: note });
-      const blob = await exportToBlob({
-        elements: els,
-        // 2x so labels stay legible for vision models; capped by maxWidthOrHeight.
-        appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false, exportScale: 2 },
-        files: api.getFiles(),
-        mimeType: "image/png",
-        maxWidthOrHeight: 1600,
-        exportPadding: 24,
-      });
-      const payload: SubmitPayload = { elements: els, png: await blobToBase64(blob), summary, graph };
+      const png = await renderPng(els, api.getFiles());
+      const payload: SubmitPayload = { elements: els, png, summary, graph, baseVersion: sketch.version };
       const { version } = await bridge.submit(sketch, payload, note);
+      setSketch({ ...sketch, version, lastChangedBy: "user" });
       // Feedback notes are not part of the user's model; drop them so the next round starts clean.
       api.updateScene({ elements: els, captureUpdate: CaptureUpdateAction.NEVER });
       setElements(els);
@@ -335,6 +385,7 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
           key={editorKey}
           excalidrawAPI={(instance) => {
             setApi(instance);
+            setTimeout(() => zoomToFitReadable(instance), 60);
             // On touch screens, start with the pen: drawing with a finger is the point.
             if (isTouch && !initialToolSet.current) {
               initialToolSet.current = true;

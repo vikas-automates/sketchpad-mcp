@@ -85,6 +85,14 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   out.push(`# Sketch${options.title ? `: ${options.title}` : ""}`);
   if (options.userNote?.trim()) out.push("", `User's question: ${options.userNote.trim()}`);
 
+  const aiDrawn = graph.nodes.filter((n) => n.llmId).length;
+  if (aiDrawn) {
+    out.push(
+      "",
+      `${aiDrawn} of ${graph.nodes.length} components were drawn by the AI (draw_sketch); their draw_sketch ids are shown as (id: ...).`,
+    );
+  }
+
   out.push("", `## Components (${graph.nodes.length})`);
   if (!graph.nodes.length) out.push("- (none)");
   for (const n of graph.nodes) {
@@ -92,6 +100,7 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
     if (n.kind) parts.push(`[${n.kind}]`);
     if (n.handDrawn && n.label) parts.push("(hand-drawn)");
     if (n.label && n.handwriting) parts.push("(+ handwriting, see image)");
+    if (n.llmId) parts.push(`(id: ${n.llmId})`);
     if (n.groupId) parts.push(`in ${describeRef(graph, n.groupId)}`);
     out.push(parts.join(" "));
   }

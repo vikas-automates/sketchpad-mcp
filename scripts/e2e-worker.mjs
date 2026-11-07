@@ -29,6 +29,7 @@ try {
   const env = { ...process.env, SKETCHPAD_SERVER_URL: `http://127.0.0.1:${PORT}/mcp` };
   execSync("node scripts/e2e-app.mjs", { stdio: "inherit", env });
   execSync("node scripts/e2e-mobile.mjs", { stdio: "inherit", env });
+  execSync("node scripts/e2e-draw.mjs", { stdio: "inherit", env });
 } finally {
   stop();
   // Leave the production UI embedded, not the large offline test build.

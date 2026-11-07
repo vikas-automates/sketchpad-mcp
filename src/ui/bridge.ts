@@ -12,6 +12,8 @@ export interface Bridge {
   load(sketchId: string): Promise<StoredSketch>;
   /** Store the drawing and hand it to the model. */
   submit(sketch: StoredSketch, payload: SubmitPayload, userNote: string): Promise<{ version: number }>;
+  /** Store the canvas' PNG of a version the AI drew, so get_sketch can include the image. */
+  snapshot(sketchId: string, version: number, png: string): Promise<void>;
 }
 
 export function appBridge(app: App): Bridge {
@@ -63,6 +65,9 @@ export function appBridge(app: App): Bridge {
       if (result.isError) throw new Error("The chat did not accept the sketch. Try again, or copy it from the menu.");
       return { version };
     },
+    async snapshot(sketchId, version, png) {
+      await app.callServerTool({ name: "sketchpad_snapshot", arguments: { sketchId, version, png } });
+    },
   };
 }
 
@@ -81,6 +86,9 @@ export function browserBridge(config: BrowserConfig): Bridge {
       if (!res.ok) throw new Error(`Could not send the sketch (${res.status}). Is the MCP server still running?`);
       return (await res.json()) as { version: number };
     },
+    async snapshot(sketchId, version, png) {
+      await fetch(`${url(sketchId)}/snapshot`, { method: "POST", headers, body: JSON.stringify({ version, png }) });
+    },
   };
 }
 
@@ -95,5 +103,6 @@ export function standaloneBridge(): Bridge {
     async submit() {
       return { version: ++version };
     },
+    async snapshot() {},
   };
 }
