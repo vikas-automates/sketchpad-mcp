@@ -38,6 +38,8 @@ interface Box {
 const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond"]);
 const FRAME_TYPES = new Set(["frame", "magicframe"]);
 const NODE_KINDS = new Set<NodeKind>([
+  "box",
+  "text",
   "client",
   "service",
   "database",
@@ -54,12 +56,19 @@ const SNAP_DISTANCE = 24;
 /** How close (px) a free text must be to an arrow to count as its label. */
 const EDGE_LABEL_DISTANCE = 30;
 
-/** Elements the sketchpad itself added as AI feedback, which are not part of the user's model. */
-/** The id draw_sketch gave an element, when the AI drew it. */
-function llmIdOf(el: DrawElement): string | undefined {
+/**
+ * The id draw_sketch gave an element, when the AI drew it. Copies the user makes of such an
+ * element keep its customData but get a new element id, so they count as the user's.
+ */
+export function llmIdOf(el: DrawElement): string | undefined {
   const cd = el.customData;
-  return cd?.sketchpadRole === "llm-drawn" && typeof cd.llmId === "string" ? cd.llmId : undefined;
+  return cd?.sketchpadRole === "llm-drawn" && typeof cd.llmId === "string" && el.id.startsWith("llm-")
+    ? String(cd.llmId).replace("→", "->")
+    : undefined;
 }
+const llmRole = (el: DrawElement) => (llmIdOf(el) ? (el.customData?.llm as string | undefined) : undefined);
+
+/** Elements the sketchpad itself added as AI feedback, which are not part of the user's model. */
 
 export function isAiNote(el: DrawElement): boolean {
   return el.customData?.sketchpadRole === "ai-note";
@@ -159,8 +168,14 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
   const box = (el: DrawElement) => boxes.get(el.id)!;
 
   // A shape drawn around at least one other shape is a boundary (VPC, "Backend", ...), not a component.
+  // AI-drawn nodes and groups say what they are; geometry decides only for the user's shapes.
   const containerIds = new Set(
-    shapes.filter((outer) => shapes.some((inner) => inner !== outer && containsBox(box(outer), box(inner)))).map((el) => el.id),
+    shapes
+      .filter((outer) =>
+        llmRole(outer) === "group" ||
+        (llmRole(outer) !== "node" && shapes.some((inner) => inner !== outer && containsBox(box(outer), box(inner)))),
+      )
+      .map((el) => el.id),
   );
 
   // Bound text (typed inside a shape or on an arrow) is that element's label.
@@ -169,8 +184,12 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
     if (text) labels.set(ownerId, [...(labels.get(ownerId) ?? []), text]);
   };
   const freeTexts: DrawElement[] = [];
+  const sublabels = new Map<string, string>();
   for (const t of texts) {
     if (t.containerId && byId.has(t.containerId)) addLabel(t.containerId, cleanText(t));
+    // An AI node with a sublabel has its label and sublabel as texts grouped with the shape.
+    else if (llmRole(t) === "label" && t.id.endsWith("-t") && byId.has(t.id.slice(0, -2))) addLabel(t.id.slice(0, -2), cleanText(t));
+    else if (llmRole(t) === "sublabel" && t.id.endsWith("-s") && byId.has(t.id.slice(0, -2))) sublabels.set(t.id.slice(0, -2), cleanText(t));
     else freeTexts.push(t);
   }
 
@@ -179,9 +198,23 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
   const groupEls = [...frames, ...shapes.filter((s) => containerIds.has(s.id))].sort(
     (a, b) => area(box(b)) - area(box(a)) || readingOrder(box(a), box(b)),
   );
-  const groupIdByEl = new Map(groupEls.map((el, i) => [el.id, `g${i + 1}`]));
+  // AI-drawn parts keep the ids the AI gave them; the user's get n1, g1, e1, ... (skipping those).
+  const taken = new Set(live.map(llmIdOf).filter((id): id is string => Boolean(id)));
+  const numbered = (prefix: string) => {
+    let i = 0;
+    return () => {
+      let id: string;
+      do id = `${prefix}${++i}`;
+      while (taken.has(id));
+      return id;
+    };
+  };
+  const nextGroup = numbered("g");
+  const groupIdByEl = new Map(groupEls.map((el) => [el.id, llmIdOf(el) ?? nextGroup()]));
   const nodeEls = shapes.filter((s) => !containerIds.has(s.id)).sort((a, b) => readingOrder(box(a), box(b)));
-  const nodeIdByEl = new Map(nodeEls.map((el, i) => [el.id, `n${i + 1}`]));
+  const nextNode = numbered("n");
+  const nodeIdByEl = new Map(nodeEls.map((el) => [el.id, llmIdOf(el) ?? nextNode()]));
+  const nextEdge = numbered("e");
 
   const refOf = (elementId: string | undefined): string | undefined =>
     elementId ? (nodeIdByEl.get(elementId) ?? groupIdByEl.get(elementId)) : undefined;
@@ -214,12 +247,15 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
       [from, to] = [to, from];
     }
 
+    const edgeLlmId = llmIdOf(el);
     const edge: SketchEdge = {
-      id: `e${edges.length + 1}`,
+      id: edgeLlmId ?? nextEdge(),
       direction,
       dashed: el.strokeStyle === "dashed" || el.strokeStyle === "dotted",
       elementId: el.id,
+      origin: edgeLlmId ? "agent" : "user",
     };
+    if (edgeLlmId) edge.llmId = edgeLlmId;
     if (from) edge.from = from;
     if (to) edge.to = to;
     const label = (labels.get(el.id) ?? []).join(" ");
@@ -272,6 +308,7 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
       label: (isFrame ? (el.name ?? "").trim() : "") || labelOf(el.id),
       source: isFrame ? "frame" : "container",
       elementId: el.id,
+      origin: llmIdOf(el) ? "agent" : "user",
     };
     const parentId = enclosingGroup(el);
     if (parentId) group.parentId = parentId;
@@ -287,7 +324,10 @@ export function graphFromElements(elements: readonly DrawElement[]): SketchGraph
       label: labelOf(el.id),
       shape: el.type as NodeShape,
       elementId: el.id,
+      origin: llmIdOf(el) ? "agent" : "user",
     };
+    const sub = sublabels.get(el.id);
+    if (sub) node.sublabel = sub;
     const kind = el.customData?.kind as NodeKind | undefined;
     if (kind && NODE_KINDS.has(kind)) node.kind = kind;
     const groupId = enclosingGroup(el);

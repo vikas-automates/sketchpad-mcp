@@ -54,14 +54,38 @@ jobs:
           fi
           echo "OK: workers.dev subdomain is $sub"
       - if: steps.secrets.outputs.present == 'true'
+        name: Build
+        run: pnpm build:worker
+      - if: steps.secrets.outputs.present == 'true'
+        id: staging
+        name: Deploy to staging (sketchpad-mcp-staging) and test it there first
+        # Production only gets a version that worked on a real Cloudflare Worker, CPU limits included.
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          pnpm exec wrangler deploy --name sketchpad-mcp-staging 2>&1 | tee staging.log
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' staging.log | head -1 || true)
+          if [ -z "$url" ]; then echo "::error::Staging deployed, but no workers.dev URL was printed."; exit 1; fi
+          for i in $(seq 1 18); do
+            if curl -fsS "$url/" >/dev/null; then break; fi
+            if [ "$i" = 18 ]; then echo "::error::Staging did not respond within 3 minutes."; exit 1; fi
+            sleep 10
+          done
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - if: steps.secrets.outputs.present == 'true'
+        name: Test staging (22-node diagrams, patch, diff, errors; 60/150-node stress is reported only)
+        run: node scripts/smoke-remote.mjs "${{ steps.staging.outputs.url }}/mcp" --stress
+      - if: steps.secrets.outputs.present == 'true'
         id: deploy
+        name: Deploy to production
         # `shell: bash` adds pipefail, so a failed deploy fails here instead of being hidden by `tee`.
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          pnpm build:worker
           pnpm exec wrangler deploy 2>&1 | tee deploy.log
           url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1 || true)
           if [ -z "$url" ]; then
@@ -82,5 +106,5 @@ jobs:
           echo "### Connector URL: \`${{ steps.deploy.outputs.url }}/mcp\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Add it in claude.ai: Settings > Connectors > Add custom connector." >> "$GITHUB_STEP_SUMMARY"
       - if: steps.secrets.outputs.present == 'true'
-        name: Draw a 22-node diagram on the live Worker
+        name: Draw on the live Worker
         run: node scripts/smoke-remote.mjs "${{ steps.deploy.outputs.url }}/mcp"

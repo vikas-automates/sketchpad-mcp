@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build: type-check -> UI (single HTML file) -> server (one bundled JS file, no node_modules needed at runtime).
 import { execSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { copyFileSync, rmSync } from "node:fs";
 import { build } from "esbuild";
 
 const run = (cmd) => execSync(cmd, { stdio: "inherit" });
@@ -23,3 +23,5 @@ await build({
   },
   logLevel: "info",
 });
+// The PNG renderer's WebAssembly, loaded at runtime from next to dist/index.js.
+copyFileSync("node_modules/@resvg/resvg-wasm/index_bg.wasm", "dist/resvg.wasm");

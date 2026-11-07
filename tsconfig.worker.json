@@ -10,5 +10,5 @@
     "isolatedModules": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/worker", "src/server.ts", "src/store.ts", "src/shared.ts", "src/serializer"]
+  "include": ["src/worker", "src/server.ts", "src/store.ts", "src/shared.ts", "src/serializer", "src/drawing", "src/render"]
 }

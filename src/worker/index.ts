@@ -5,10 +5,15 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import resvgWasm from "@resvg/resvg-wasm/index_bg.wasm";
 import html from "./ui-html.generated.js";
+import { drawOnSketch, type DrawRequest, type DrawResponse } from "../drawing/service.js";
+import { createPngRenderer } from "../render/png.js";
 import { createServer, VERSION } from "../server.js";
 import type { StoredSketch } from "../shared.js";
 import { SketchStore, type SketchRepo } from "../store.js";
+
+const renderPng = createPngRenderer(async () => resvgWasm);
 
 interface Env {
   SKETCHES: DurableObjectNamespace<SketchObject>;
@@ -35,6 +40,12 @@ export class SketchObject extends DurableObject<Env> {
     await this.putBig("png", png);
     await this.putBig("elements", elements ? JSON.stringify(elements) : undefined);
     await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+  }
+
+  /** draw_sketch runs here, next to the data: layout, rendering and the save are one step. */
+  async draw(req: DrawRequest): Promise<DrawResponse | undefined> {
+    const store = new SketchStore({ load: () => this.load(), save: (sketch) => this.save(sketch) });
+    return drawOnSketch(store, req, renderPng);
   }
 
   async alarm(): Promise<void> {
@@ -90,7 +101,12 @@ export default {
       save: (sketch) => stub(sketch.id).save(sketch),
     };
     // Stateless: a fresh server + transport per request; state lives in the Durable Objects.
-    const server = createServer({ store: new SketchStore(repo), loadHtml: async () => html, forceMode: "app" });
+    const server = createServer({
+      store: new SketchStore(repo),
+      loadHtml: async () => html,
+      forceMode: "app",
+      draw: (req) => stub(req.sketchId).draw(req) as Promise<DrawResponse | undefined>,
+    });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request));

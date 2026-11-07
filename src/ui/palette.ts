@@ -28,6 +28,8 @@ const STYLE: Record<PaletteItem["kind"], Record<string, unknown>> = {
   note: { type: "rectangle", backgroundColor: "#fff3bf" },
   process: { type: "rectangle", backgroundColor: "#b2f2bb", roundness: { type: 3 } },
   document: { type: "rectangle", backgroundColor: "#f8f9fa" },
+  box: { type: "rectangle", backgroundColor: "#ffffff", roundness: { type: 3 } },
+  text: { type: "rectangle", backgroundColor: "transparent", strokeColor: "transparent" },
   boundary: { type: "rectangle", backgroundColor: "transparent", strokeStyle: "dashed", strokeColor: "#868e96" },
 };
 

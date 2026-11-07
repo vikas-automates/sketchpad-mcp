@@ -1,4 +1,14 @@
+import { snapshotOf } from "./serializer/diff.js";
 import type { Annotations, StoredSketch, SubmitPayload } from "./shared.js";
+
+/** Versions kept for get_sketch's diff. */
+const SNAPSHOTS_KEPT = 12;
+
+function withSnapshot(sketch: StoredSketch): StoredSketch {
+  const snaps = (sketch.snapshots ?? []).filter((s) => s.version !== sketch.version);
+  snaps.push(snapshotOf(sketch.elements ?? [], sketch.version));
+  return { ...sketch, snapshots: snaps.slice(-SNAPSHOTS_KEPT) };
+}
 
 /** Where sketches live: memory + temp files locally, Durable Objects on Cloudflare. */
 export interface SketchRepo {
@@ -26,6 +36,7 @@ export class SketchStore {
     const now = new Date().toISOString();
     const sketch: StoredSketch = { id: newId(), title, status: "open", version: 0, createdAt: now, updatedAt: now };
     if (prompt) sketch.prompt = prompt;
+    sketch.snapshots = [snapshotOf([], 0)];
     await this.repo.save(sketch);
     return sketch;
   }
@@ -47,16 +58,17 @@ export class SketchStore {
         Number(el.customData.drawnAtVersion) > baseVersion &&
         !sent.has(el.id),
     );
-    const updated: StoredSketch = {
+    const updated: StoredSketch = withSnapshot({
       ...sketch,
       ...rest,
       elements: [...rest.elements, ...drawnSince],
       status: "submitted",
       version: sketch.version + 1,
       pngVersion: sketch.version + 1,
+      pngSource: "ui",
       lastChangedBy: "user",
       updatedAt: new Date().toISOString(),
-    };
+    });
     // A new version from the user replaces the feedback drawn on the old one.
     delete updated.annotations;
     await this.repo.save(updated);
@@ -64,22 +76,26 @@ export class SketchStore {
     return updated;
   }
 
-  /** A new version made by the AI (draw_sketch / clear_sketch). The UI renders its PNG later. */
+  /** A new version made by the AI (draw_sketch / clear_sketch), with the server's PNG of it if any. */
   async setElements(
     id: string,
-    change: { elements: unknown[]; summary: string; graph: StoredSketch["graph"] },
+    change: { elements: unknown[]; summary: string; graph: StoredSketch["graph"]; png?: string; title?: string },
   ): Promise<StoredSketch | undefined> {
     const sketch = await this.get(id);
     if (!sketch) return undefined;
-    const updated: StoredSketch = {
+    const { png, title, ...rest } = change;
+    const updated: StoredSketch = withSnapshot({
       ...sketch,
-      ...change,
+      ...rest,
+      ...(title ? { title } : {}),
       version: sketch.version + 1,
       lastChangedBy: "ai",
       updatedAt: new Date().toISOString(),
-    };
+    });
     delete updated.png;
     delete updated.pngVersion;
+    delete updated.pngSource;
+    if (png) Object.assign(updated, { png, pngVersion: updated.version, pngSource: "server" });
     delete updated.annotations;
     await this.repo.save(updated);
     this.notify(updated);
@@ -90,7 +106,7 @@ export class SketchStore {
   async snapshot(id: string, version: number, png: string): Promise<boolean> {
     const sketch = await this.get(id);
     if (!sketch || sketch.version !== version) return false;
-    await this.repo.save({ ...sketch, png, pngVersion: version });
+    await this.repo.save({ ...sketch, png, pngVersion: version, pngSource: "ui" });
     return true;
   }
 

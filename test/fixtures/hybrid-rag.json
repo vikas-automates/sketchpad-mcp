@@ -1,0 +1,40 @@
+{
+  "mode": "replace", "layout": "auto", "direction": "LR",
+  "title": "Hybrid RAG system",
+  "groups": [
+    {"id":"g_ing","label":"Ingestion pipeline","children":["kb","doc","sec","chunk","meta","tfidf_i","emb_i"]},
+    {"id":"g_ret","label":"Retrieval + generation","children":["users","orch","llm","tool","tfidf_q","emb_q","rrf","adj","rerank"]}
+  ],
+  "nodes": [
+    {"id":"kb","label":"Knowledge base"},
+    {"id":"doc","label":"Document"},
+    {"id":"sec","label":"Sections","sublabel":"via extraction"},
+    {"id":"chunk","label":"Chunks","sublabel":"via chunking"},
+    {"id":"meta","label":"Generate metadata","sublabel":"Output: JSON metadata"},
+    {"id":"tfidf_i","label":"TF-IDF","sublabel":"Output: sparse vector"},
+    {"id":"emb_i","label":"Embedding (FastAPI)","sublabel":"BAAI/bge-small-en-v1.5\nOutput: dense vector"},
+    {"id":"qdrant","label":"Vector store","kind":"database","sublabel":"Qdrant\nCosine + BM25"},
+    {"id":"users","label":"Users","kind":"client"},
+    {"id":"orch","label":"Orchestrator"},
+    {"id":"llm","label":"LLM","sublabel":"Generation"},
+    {"id":"tool","label":"Tool plugin"},
+    {"id":"tfidf_q","label":"TF-IDF","sublabel":"Sparse vector"},
+    {"id":"emb_q","label":"Embedding","sublabel":"FastAPI, dense vector\nBAAI/bge-small-en-v1.5"},
+    {"id":"rrf","label":"RRF"},
+    {"id":"adj","label":"Query adjacent chunks"},
+    {"id":"rerank","label":"Reranking","sublabel":"FastAPI\nBAAI/bge-reranker-base"}
+  ],
+  "edges": [
+    {"from":"kb","to":"doc"},{"from":"doc","to":"sec"},{"from":"sec","to":"chunk"},
+    {"from":"chunk","to":"meta"},{"from":"chunk","to":"tfidf_i"},{"from":"chunk","to":"emb_i"},
+    {"from":"meta","to":"qdrant"},{"from":"tfidf_i","to":"qdrant"},{"from":"emb_i","to":"qdrant"},
+    {"from":"users","to":"orch","label":"Query"},{"from":"orch","to":"users","label":"Response"},
+    {"from":"orch","to":"llm","direction":"both"},{"from":"orch","to":"tool","direction":"both"},
+    {"from":"tool","to":"tfidf_q"},{"from":"tool","to":"emb_q"},
+    {"from":"tfidf_q","to":"qdrant"},{"from":"emb_q","to":"qdrant"},
+    {"from":"qdrant","to":"rrf"},{"from":"rrf","to":"adj","label":"(Top k x 2) chunks"},
+    {"from":"qdrant","to":"adj","label":"Adjacent chunks"},
+    {"from":"adj","to":"rerank","label":"(Top k x 2) & adjacent chunks"},
+    {"from":"rerank","to":"tool","label":"(Top k) chunks + JSON metadata"}
+  ]
+}

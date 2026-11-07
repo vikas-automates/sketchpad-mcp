@@ -111,7 +111,7 @@ describe("graphFromElements", () => {
       text(1020, 130, "Stripe"),
     ];
     const g = graphFromElements(els);
-    expect(g.groups).toEqual([{ id: "g1", label: "VPC", source: "container", elementId: "vpc" }]);
+    expect(g.groups).toEqual([{ id: "g1", label: "VPC", source: "container", elementId: "vpc", origin: "user" }]);
     expect(g.nodes.map((n) => [n.label, n.groupId])).toEqual([
       ["Auth", "g1"],
       ["Users", "g1"],

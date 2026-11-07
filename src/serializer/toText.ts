@@ -29,34 +29,50 @@ function mermaidText(s: string): string {
   return s.replace(/"/g, "#quot;").replace(/[\r\n]+/g, " ");
 }
 
-function mermaidNode(node: SketchNode): string {
-  const text = mermaidText(node.label || unlabeled(node));
-  if (node.kind === "database") return `${node.id}[("${text}")]`;
-  if (node.kind === "queue") return `${node.id}[["${text}"]]`;
-  if (node.kind === "client") return `${node.id}(["${text}"])`;
-  if (node.shape === "ellipse") return `${node.id}(("${text}"))`;
-  if (node.shape === "diamond") return `${node.id}{"${text}"}`;
-  return `${node.id}["${text}"]`;
+/** Ids the AI chose may contain characters Mermaid does not accept in node ids. */
+function mermaidIds(graph: SketchGraph): (id: string) => string {
+  const map = new Map<string, string>();
+  const used = new Set<string>();
+  for (const id of [...graph.nodes.map((n) => n.id), ...graph.groups.map((g) => g.id)]) {
+    let safe = id.replace(/[^A-Za-z0-9_]/g, "_");
+    if (/^\d/.test(safe) || ["end", "graph", "subgraph", "style", "class", "click"].includes(safe)) safe = `id_${safe}`;
+    while (used.has(safe)) safe += "_";
+    used.add(safe);
+    map.set(id, safe);
+  }
+  return (id) => map.get(id) ?? id;
 }
 
-function mermaidEdge(edge: SketchEdge): string | undefined {
+function mermaidNode(node: SketchNode, mid: (id: string) => string): string {
+  const text = mermaidText([node.label || unlabeled(node), node.sublabel].filter(Boolean).join(" - "));
+  const id = mid(node.id);
+  if (node.kind === "database") return `${id}[("${text}")]`;
+  if (node.kind === "queue") return `${id}[["${text}"]]`;
+  if (node.kind === "client") return `${id}(["${text}"])`;
+  if (node.shape === "ellipse") return `${id}(("${text}"))`;
+  if (node.shape === "diamond") return `${id}{"${text}"}`;
+  return `${id}["${text}"]`;
+}
+
+function mermaidEdge(edge: SketchEdge, mid: (id: string) => string): string | undefined {
   if (!edge.from || !edge.to) return undefined;
   const label = edge.label ? `|"${mermaidText(edge.label)}"|` : "";
   let link: string;
   if (edge.direction === "both") link = edge.dashed ? "<-.->" : "<-->";
   else if (edge.direction === "none") link = edge.dashed ? "-.-" : "---";
   else link = edge.dashed ? "-.->" : "-->";
-  return `  ${edge.from} ${link}${label} ${edge.to}`;
+  return `  ${mid(edge.from)} ${link}${label} ${mid(edge.to)}`;
 }
 
 /** Mermaid flowchart of the sketch. Boundaries become (nested) subgraphs. */
 export function toMermaid(graph: SketchGraph): string {
   const lines = ["flowchart LR"];
+  const mid = mermaidIds(graph);
 
   const renderGroup = (groupId: string | undefined, indent: string) => {
-    for (const node of graph.nodes.filter((n) => n.groupId === groupId)) lines.push(`${indent}${mermaidNode(node)}`);
+    for (const node of graph.nodes.filter((n) => n.groupId === groupId)) lines.push(`${indent}${mermaidNode(node, mid)}`);
     for (const group of graph.groups.filter((g) => g.parentId === groupId)) {
-      lines.push(`${indent}subgraph ${group.id}["${mermaidText(group.label || "(unnamed boundary)")}"]`);
+      lines.push(`${indent}subgraph ${mid(group.id)}["${mermaidText(group.label || "(unnamed boundary)")}"]`);
       renderGroup(group.id, indent + "  ");
       lines.push(`${indent}end`);
     }
@@ -64,7 +80,7 @@ export function toMermaid(graph: SketchGraph): string {
   renderGroup(undefined, "  ");
 
   for (const edge of graph.edges) {
-    const line = mermaidEdge(edge);
+    const line = mermaidEdge(edge, mid);
     if (line) lines.push(line);
   }
   return lines.join("\n");
@@ -85,11 +101,12 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   out.push(`# Sketch${options.title ? `: ${options.title}` : ""}`);
   if (options.userNote?.trim()) out.push("", `User's question: ${options.userNote.trim()}`);
 
-  const aiDrawn = graph.nodes.filter((n) => n.llmId).length;
+  const aiDrawn = graph.nodes.filter((n) => n.origin === "agent").length;
   if (aiDrawn) {
     out.push(
       "",
-      `${aiDrawn} of ${graph.nodes.length} components were drawn by the AI (draw_sketch); their draw_sketch ids are shown as (id: ...).`,
+      `${aiDrawn} of ${graph.nodes.length} components were drawn by the AI with draw_sketch (marked [by AI]; they keep the ids the AI gave them). ` +
+        `The user's own parts have ids n1, g1, e1, ...`,
     );
   }
 
@@ -97,10 +114,11 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   if (!graph.nodes.length) out.push("- (none)");
   for (const n of graph.nodes) {
     const parts = [`- ${n.id}: ${n.label ? quote(n.label) : unlabeled(n)}`];
+    if (n.sublabel) parts.push(`(sublabel ${quote(n.sublabel)})`);
     if (n.kind) parts.push(`[${n.kind}]`);
+    if (n.origin === "agent") parts.push("[by AI]");
     if (n.handDrawn && n.label) parts.push("(hand-drawn)");
     if (n.label && n.handwriting) parts.push("(+ handwriting, see image)");
-    if (n.llmId) parts.push(`(id: ${n.llmId})`);
     if (n.groupId) parts.push(`in ${describeRef(graph, n.groupId)}`);
     out.push(parts.join(" "));
   }
@@ -114,6 +132,7 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
       ];
       out.push(
         `- ${g.id}: ${g.label ? quote(g.label) : g.handwriting ? "(handwritten name: read it from the image)" : "(unnamed)"}` +
+          (g.origin === "agent" ? " [by AI]" : "") +
           (g.parentId ? ` inside ${g.parentId}` : "") +
           ` — contains ${members.length ? members.join(", ") : "nothing"}`,
       );
@@ -123,9 +142,9 @@ export function toSummary(graph: SketchGraph, options: SummaryOptions = {}): str
   out.push("", `## Connections (${graph.edges.length})`);
   if (!graph.edges.length) out.push("- (none)");
   for (const e of graph.edges) {
-    const style = (e.dashed ? " (dashed)" : "") + (e.handDrawn ? " (hand-drawn)" : "");
+    const style = (e.dashed ? " (dashed)" : "") + (e.handDrawn ? " (hand-drawn)" : "") + (e.origin === "agent" ? " [by AI]" : "");
     const label = e.label ? ` : ${quote(e.label)}` : "";
-    out.push(`- ${describeRef(graph, e.from)} ${arrowFor(e)} ${describeRef(graph, e.to)}${label}${style}`);
+    out.push(`- ${e.id}: ${describeRef(graph, e.from)} ${arrowFor(e)} ${describeRef(graph, e.to)}${label}${style}`);
   }
 
   if (graph.notes.length) {

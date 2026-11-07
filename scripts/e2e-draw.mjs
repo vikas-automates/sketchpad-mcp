@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * End-to-end test of AI drawing (the acceptance test): a real MCP client calls open_sketchpad with
- * the RAG diagram, the reference MCP Apps host renders it in Chromium, and the test checks with the
- * browser's real font metrics that every label fits its box, that nothing overlaps, that the editor
- * zooms to fit, and that get_sketch gets an image of the AI's version. Then append / clear.
+ * End-to-end test of AI drawing: a real MCP client calls draw_sketch with a 22-node diagram, the
+ * reference MCP Apps host renders it in Chromium, and the test checks with the browser's real font
+ * metrics that every label fits its box and Excalidraw kept every label as drawn, that the editor
+ * zooms to fit, and the round trip: the user drags one node and renames another in the real editor,
+ * presses Send, and get_sketch(afterVersion) reports exactly those two changes. Then patch / clear.
  * Usage: node scripts/e2e-draw.mjs   (screenshots: e2e-output/draw-*.png)
  */
 import assert from "node:assert/strict";
@@ -17,7 +18,8 @@ const OUT = "e2e-output";
 fs.mkdirSync(OUT, { recursive: true });
 const EXCALIDRAW_DIST = "node_modules/@excalidraw/excalidraw/dist/prod";
 const MCP_PORT = 3903;
-const rag = JSON.parse(fs.readFileSync("test/fixtures/rag.json", "utf8"));
+const diagram = JSON.parse(fs.readFileSync("test/fixtures/acceptance-22.json", "utf8"));
+const LAYOUT_PROBLEMS = ["overlap", "edge_crosses_node", "label_overlap", "outside_group", "group_overlap", "off_canvas"];
 
 let mcpUrl = process.env.SKETCHPAD_SERVER_URL;
 let server;
@@ -48,35 +50,34 @@ await page.route(/esm\.sh\/@excalidraw\/excalidraw@[^/]+\/dist\/prod\/(.*)$/, (r
 await page.goto(hostUrl);
 await page.waitForFunction(() => window.__mount);
 
-// 1. The model opens a sketchpad with the whole diagram in one call.
-const opened = await page.evaluate((diagram) => window.__mount("open_sketchpad", { title: "RAG system", ...diagram }), rag);
-const sketchId = opened.structuredContent.sketchId;
-console.log("open_sketchpad ->", opened.content[0].text.split("\n")[0]);
-assert.match(opened.content[0].text, /22 nodes, 26 edges/);
-assert.doesNotMatch(opened.content[0].text, /Warnings/);
+// 1. The model draws the whole diagram in one call (no sketchId: a new sketch opens in the chat).
+const drawn = await page.evaluate((d) => window.__mount("draw_sketch", d), diagram);
+const report = JSON.parse(drawn.content.find((c) => c.type === "text").text);
+const sketchId = report.sketchId;
+console.log("draw_sketch ->", JSON.stringify({ version: report.version, nodes: report.nodeCount, edges: report.edgeCount, groups: report.groupCount, warnings: report.warnings.length }));
+assert.equal(report.nodeCount, 22);
+assert.equal(report.edgeCount, 25);
+assert.equal(report.groupCount, 2);
+assert.deepEqual(report.warnings.filter((w) => LAYOUT_PROBLEMS.includes(w.type)), []);
+const serverPng = drawn.content.find((c) => c.type === "image");
+assert.ok(serverPng, "draw_sketch returns a PNG");
+fs.writeFileSync(`${OUT}/draw-0-server-png.png`, Buffer.from(serverPng.data, "base64"));
 
 const frame = page.frameLocator("iframe").first();
 await frame.getByRole("button", { name: "Edit sketch" }).waitFor({ timeout: 30000 });
 await page.waitForTimeout(800);
 await page.screenshot({ path: `${OUT}/draw-1-card.png`, fullPage: true });
 
-// 2. The canvas rendered a PNG of the AI's version for get_sketch.
-let got;
-for (let i = 0; i < 30; i++) {
-  got = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 0 }), sketchId);
-  if (got.content.some((c) => c.type === "image")) break;
-  await page.waitForTimeout(300);
-}
-const image = got.content.find((c) => c.type === "image");
-assert.ok(image, "get_sketch returns the image the canvas rendered");
-fs.writeFileSync(`${OUT}/draw-2-model-sees.png`, Buffer.from(image.data, "base64"));
+// 2. get_sketch: ids the model chose, origin, positions, and an image.
+const got = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 0 }), sketchId);
 const summary = got.content.find((c) => c.type === "text").text;
 fs.writeFileSync(`${OUT}/draw-2-summary.md`, summary);
+assert.ok(got.content.some((c) => c.type === "image"), "get_sketch returns an image");
 assert.match(summary, /version 1, last changed by you \(the AI\)/);
 assert.match(summary, /## Components \(22\)/);
-assert.match(summary, /## Connections \(26\)/);
-assert.match(summary, /"Embedding: FastAPI \+ bge-small-en-v1\.5 \(Dense Vector\)" \[service\] .*\(id: embed\)/);
-assert.match(summary, /Ingestion Pipeline/);
+assert.match(summary, /## Connections \(25\)/);
+assert.match(summary, /- emb_i: "Embedding \(FastAPI\)" \(sublabel "BAAI\/bge-small-en-v1\.5 Output: dense vector"\) \[by AI\]/);
+assert.match(summary, /## Positions/);
 
 // 3. Open the editor: zoom-to-fit, and real text measurement against every box.
 await frame.getByRole("button", { name: "Edit sketch" }).click();
@@ -86,85 +87,97 @@ await inner.waitForFunction(() => window.__sketchpadApi?.getSceneElements().leng
 await page.waitForTimeout(1200);
 await page.screenshot({ path: `${OUT}/draw-3-editor.png` });
 
-const report = await inner.evaluate(() => {
+const check = await inner.evaluate(() => {
   const api = window.__sketchpadApi;
   const els = api.getSceneElements();
   const byId = new Map(els.map((e) => [e.id, e]));
   const ctx = document.createElement("canvas").getContext("2d");
   const problems = [];
   let checked = 0;
+  const words = (s) => s.replace(/\s+/g, " ").trim();
   for (const shape of els.filter((e) => e.customData?.llm === "node")) {
-    const text = byId.get(shape.boundElements.find((b) => b.type === "text").id);
-    ctx.font = `${text.fontSize}px Helvetica, Arial, sans-serif`;
-    const widest = Math.max(...text.text.split("\n").map((l) => ctx.measureText(l).width));
-    const lines = text.text.split("\n").length;
-    const roomW = shape.type === "ellipse" ? shape.width * 0.7 - 10 : shape.width - 10;
-    const roomH = shape.type === "ellipse" ? shape.height * 0.7 - 10 : shape.height - 10;
-    if (widest > roomW) problems.push(`${shape.customData.llmId}: text ${Math.round(widest)}px wide, room ${Math.round(roomW)}px`);
-    if (lines * text.fontSize * text.lineHeight > roomH) problems.push(`${shape.customData.llmId}: ${lines} lines do not fit vertically`);
-    if (text.text.replace(/\n/g, " ") !== text.originalText) problems.push(`${shape.customData.llmId}: label changed to "${text.text}"`);
+    const id = shape.customData.llmId;
+    const texts = [byId.get(`${shape.id}-t`), byId.get(`${shape.id}-s`)].filter(Boolean);
+    let blockTop = Infinity;
+    let blockBottom = -Infinity;
+    for (const text of texts) {
+      ctx.font = `${text.fontSize}px Helvetica, Arial, sans-serif`;
+      const widest = Math.max(...text.text.split("\n").map((l) => ctx.measureText(l).width));
+      const room = shape.type === "ellipse" ? shape.width * Math.SQRT1_2 - 10 : shape.width - 10;
+      if (widest > room) problems.push(`${id}: text ${Math.round(widest)}px wide, room ${Math.round(room)}px`);
+      if (words(text.text) !== words(text.originalText)) problems.push(`${id}: Excalidraw rewrapped the text to "${text.text}"`);
+      blockTop = Math.min(blockTop, text.y);
+      blockBottom = Math.max(blockBottom, text.y + text.text.split("\n").length * text.fontSize * text.lineHeight);
+    }
+    const inset = shape.type === "ellipse" ? (shape.height * (1 - Math.SQRT1_2)) / 2 : 0;
+    if (blockTop < shape.y + inset - 1 || blockBottom > shape.y + shape.height - inset + 1) problems.push(`${id}: text does not fit vertically`);
     checked++;
   }
+  // Edge labels: Excalidraw keeps the text as drawn (no re-wrap on a short arrow).
+  for (const arrow of els.filter((e) => e.customData?.llm === "edge")) {
+    const t = els.find((e) => e.containerId === arrow.id);
+    if (t && words(t.text) !== words(t.originalText)) problems.push(`${arrow.customData.llmId}: label rewrapped to "${t.text}"`);
+  }
   const s = api.getAppState();
-  return { checked, problems, zoom: s.zoom.value, elements: els.length };
+  return { checked, problems, zoom: s.zoom.value };
 });
-console.log(`labels checked: ${report.checked}, zoom after opening: ${report.zoom.toFixed(2)}`);
-assert.equal(report.checked, 22);
-assert.deepEqual(report.problems, []);
-assert.ok(report.zoom <= 1, "never zooms in past 100%");
-assert.ok(report.zoom >= 0.6 - 1e-9, "never opens below a readable zoom (labels >= ~10px)");
+console.log(`labels checked: ${check.checked}, zoom after opening: ${check.zoom.toFixed(2)}`);
+assert.equal(check.checked, 22);
+assert.deepEqual(check.problems, []);
+assert.ok(check.zoom <= 1, "never zooms in past 100%");
+assert.ok(check.zoom >= 0.6 - 1e-9, "never opens below a readable zoom (labels >= ~10px)");
 
-// Either everything is visible (fit), or the diagram opened readable at its start (top-left in view).
-const view = await inner.evaluate(() => {
+// 4. Round trip in the real editor: drag "rrf", rename "tool", press Send.
+await inner.evaluate(() => {
   const api = window.__sketchpadApi;
-  const s = api.getAppState();
-  const v = { x1: -s.scrollX, y1: -s.scrollY, x2: -s.scrollX + s.width / s.zoom.value, y2: -s.scrollY + s.height / s.zoom.value };
-  const parts = api.getSceneElements().filter((e) => e.customData?.llm === "node" || e.customData?.llm === "group");
-  const all = parts.every((e) => e.x >= v.x1 - 1 && e.y >= v.y1 - 1 && e.x + e.width <= v.x2 + 1 && e.y + e.height <= v.y2 + 1);
-  const left = Math.min(...parts.map((e) => e.x));
-  const top = Math.min(...parts.map((e) => e.y));
-  return { all, startVisible: left >= v.x1 - 1 && top >= v.y1 - 1 && left <= v.x2 && top <= v.y2 };
+  const els = api.getSceneElementsIncludingDeleted().map((e) => ({ ...e }));
+  const shapeOf = (id) => els.find((e) => e.customData?.llm === "node" && e.customData.llmId === id);
+  const rrf = shapeOf("rrf");
+  for (const e of els) if ([rrf.id, `${rrf.id}-t`, `${rrf.id}-s`].includes(e.id)) Object.assign(e, { x: e.x + 40, y: e.y + 60, version: e.version + 1 });
+  const tool = shapeOf("tool");
+  const t = els.find((e) => e.id === `${tool.id}-t`);
+  Object.assign(t, { text: "Retrieval tool", originalText: "Retrieval tool", version: t.version + 1 });
+  api.updateScene({ elements: els });
 });
-assert.ok(view.all || view.startVisible, "whole diagram, or its start, is in view");
-console.log(view.all ? "whole diagram fits at a readable zoom" : "large diagram: opened readable at its start (Shift+1 shows all)");
+await page.waitForTimeout(500);
+await frame.getByRole("button", { name: "Send sketch" }).click();
+const diff = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 20, afterVersion: 1 }), sketchId);
+const changes = diff.structuredContent.changes.map((c) => `${c.id} ${c.change} ${c.origin}`).sort();
+console.log("user changes seen by the model:", JSON.stringify(changes));
+assert.deepEqual(changes, ["rrf moved agent", "tool relabeled agent"]);
+fs.writeFileSync(`${OUT}/draw-4-diff.md`, diff.content.find((c) => c.type === "text").text);
 
-await frame.getByRole("button", { name: "Close" }).click().catch(() => {});
-
-// 4. Append updates in place; clear removes only what the model drew.
-const appended = await page.evaluate(
+// 5. Patch: the user's move survives, the label edit survives unless the model changes it.
+const patched = await page.evaluate(
   (id) =>
     window.__mount("draw_sketch", {
       sketchId: id,
-      nodes: [
-        { id: "cache", label: "Semantic cache", kind: "cache", group: "retrieval" },
-        { id: "orch", label: "Orchestrator (agent loop)", kind: "service", group: "retrieval" },
-      ],
-      edges: [{ from: "orch", to: "cache", label: "lookup", style: "dashed" }, { from: "orch", to: "ghost" }],
+      nodes: [{ id: "eval", label: "Offline evals" }, { id: "doc", label: "Documents (PDF, HTML)" }],
+      edges: [{ from: "rerank", to: "eval" }],
+      remove: ["qdrant->adj"],
     }),
   sketchId,
 );
-const res = appended.structuredContent;
-console.log("draw_sketch(append) ->", JSON.stringify({ version: res.version, nodeCount: res.nodeCount, edgeCount: res.edgeCount, warnings: res.warnings }));
-assert.equal(res.version, 2);
-assert.equal(res.nodeCount, 2);
-assert.equal(res.edgeCount, 1);
-assert.equal(res.totalNodes, 23);
-assert.match(res.warnings.join(), /unknown node "ghost"/);
+const p = JSON.parse(patched.content.find((c) => c.type === "text").text);
+console.log("draw_sketch(patch) ->", JSON.stringify({ version: p.version, created: p.created, updated: p.updated, removed: p.removed, warnings: p.warnings.length }));
+assert.equal(p.version, 3);
+assert.deepEqual(p.removed, ["qdrant->adj"]);
+const v3 = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 0, afterVersion: 2 }), sketchId);
+const v3changes = v3.structuredContent.changes.map((c) => `${c.id} ${c.change}`).sort();
+assert.ok(v3changes.includes("eval added") && v3changes.includes("qdrant->adj removed") && v3changes.includes("doc relabeled"), JSON.stringify(v3changes));
+assert.ok(!v3changes.some((c) => c.startsWith("rrf ") || c.startsWith("tool ")), "the user's edits were kept");
 await page.frameLocator("iframe").nth(1).getByRole("button", { name: "Edit sketch" }).waitFor({ timeout: 30000 });
 await page.waitForTimeout(800);
-await page.screenshot({ path: `${OUT}/draw-5-append-card.png`, fullPage: true });
+await page.screenshot({ path: `${OUT}/draw-5-patch-card.png`, fullPage: true });
 
-const v2 = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 0, afterVersion: 1 }), sketchId);
-const v2text = v2.content.find((c) => c.type === "text").text;
-assert.match(v2text, /## Components \(23\)/);
-assert.match(v2text, /"Orchestrator \(agent loop\)"/);
-assert.doesNotMatch(v2text, /"Orchestrator" /);
+// 6. Errors draw nothing.
+const bad = await page.evaluate((id) => window.__callTool("draw_sketch", { sketchId: id, edges: [{ from: "kb", to: "ghost" }] }), sketchId);
+assert.equal(bad.isError, true);
+assert.match(bad.content[0].text, /to "ghost" is not a node or group id/);
 
 const cleared = await page.evaluate((id) => window.__callTool("clear_sketch", { sketchId: id }), sketchId);
-assert.equal(cleared.structuredContent.version, 3);
+assert.equal(cleared.structuredContent.version, 4);
 assert.equal(cleared.structuredContent.removedNodes, 23);
-const v3 = await page.evaluate((id) => window.__callTool("get_sketch", { sketchId: id, waitSeconds: 0, afterVersion: 2 }), sketchId);
-assert.match(v3.content.find((c) => c.type === "text").text, /## Components \(0\)/);
 
 await browser.close();
 httpServer.close();

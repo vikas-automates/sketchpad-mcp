@@ -7,6 +7,8 @@
 
 /** Component kinds that come from the sketchpad palette. */
 export type NodeKind =
+  | "box"
+  | "text"
   | "client"
   | "service"
   | "database"
@@ -33,8 +35,12 @@ export interface SketchNode {
   elementId: string;
   /** Drawn freehand (finger/pen) and recognized as a shape. */
   handDrawn?: boolean;
-  /** Set when the AI drew this node with draw_sketch: the id it used. */
+  /** Set when the AI drew this node with draw_sketch: the id it used (also used as `id`). */
   llmId?: string;
+  /** Smaller second line(s) under the label (AI-drawn nodes). */
+  sublabel?: string;
+  /** Who made it: the AI (draw_sketch) or the user. Edits by the user keep the origin. */
+  origin: "agent" | "user";
   /** Freehand strokes inside it, most likely a handwritten label (only readable in the image). */
   handwriting?: boolean;
 }
@@ -51,6 +57,9 @@ export interface SketchEdge {
   elementId: string;
   /** Drawn freehand and recognized as a connection. */
   handDrawn?: boolean;
+  /** Set when the AI drew this edge: the id it used (also used as `id`). */
+  llmId?: string;
+  origin: "agent" | "user";
 }
 
 export interface SketchGroup {
@@ -62,8 +71,9 @@ export interface SketchGroup {
   parentId?: string;
   elementId: string;
   handwriting?: boolean;
-  /** Set when the AI drew this group with draw_sketch: the id it used. */
+  /** Set when the AI drew this group with draw_sketch: the id it used (also used as `id`). */
   llmId?: string;
+  origin: "agent" | "user";
 }
 
 export interface SketchGraph {

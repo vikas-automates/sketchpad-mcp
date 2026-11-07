@@ -1,69 +1,75 @@
-/** Input accepted by draw_sketch (and open_sketchpad's pre-populated diagram). */
+/** Input accepted by draw_sketch (and open_sketchpad's `initial`). */
 
 export const DRAW_NODE_KINDS = [
   "box",
-  "client",
   "service",
   "database",
   "queue",
   "cache",
+  "client",
   "external",
   "note",
+  "text",
   "process",
   "document",
 ] as const;
 export type DrawNodeKind = (typeof DRAW_NODE_KINDS)[number];
 
+export const SIDES = ["top", "right", "bottom", "left", "auto"] as const;
+export type Side = (typeof SIDES)[number];
+
 export interface DrawNodeInput {
   id: string;
   label: string;
+  sublabel?: string;
   kind?: DrawNodeKind;
-  group?: string;
-  /** Manual top-left position; omitted -> auto-layout. */
   x?: number;
   y?: number;
+  w?: number;
+  h?: number;
+  group?: string;
+  style?: "solid" | "dashed";
+  tone?: "neutral" | "accent";
 }
 
 export interface DrawEdgeInput {
+  id?: string;
   from: string;
   to: string;
   label?: string;
+  direction?: "forward" | "both" | "none";
+  route?: "straight" | "orthogonal" | "curved";
+  via?: { x: number; y: number }[];
+  fromSide?: Side;
+  toSide?: Side;
   style?: "solid" | "dashed";
-  bidirectional?: boolean;
 }
 
 export interface DrawGroupInput {
   id: string;
   label: string;
-  /** Members: node ids, or ids of other groups (one level of nesting). */
-  nodeIds?: string[];
-  style?: "dashed" | "solid";
+  children?: string[];
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  style?: "solid" | "dashed";
 }
 
 export interface DrawInput {
-  mode?: "replace" | "append";
+  mode?: "replace" | "patch";
+  layout?: "auto" | "manual";
   direction?: "LR" | "TB";
   nodes?: DrawNodeInput[];
   edges?: DrawEdgeInput[];
   groups?: DrawGroupInput[];
+  remove?: string[];
 }
 
 /** Excalidraw element as plain data (the server never imports Excalidraw). */
 export type El = Record<string, any> & { id: string; type: string; x: number; y: number; width: number; height: number };
 
-export interface DrawResult {
-  elements: El[];
-  warnings: string[];
-  /** Nodes / edges from this call that are now on the canvas (skipped ones excluded). */
-  nodeCount: number;
-  edgeCount: number;
-  /** All model-drawn nodes / edges on the canvas after this call. */
-  totalNodes: number;
-  totalEdges: number;
-}
-
-/** customData.sketchpadRole of everything draw_sketch creates. */
-export const LLM_ROLE = "llm-drawn";
+export type Pt = [number, number];
 
 export interface Box {
   x1: number;
@@ -71,3 +77,46 @@ export interface Box {
   x2: number;
   y2: number;
 }
+
+export type WarningType =
+  | "overlap"
+  | "edge_crosses_node"
+  | "label_overlap"
+  | "outside_group"
+  | "group_overlap"
+  | "off_canvas"
+  | "resized"
+  | "not_found"
+  | "cascade";
+
+export interface DrawWarning {
+  type: WarningType;
+  ids: string[];
+  message: string;
+}
+
+export interface IndexEntry {
+  id: string;
+  kind: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  from?: string;
+  to?: string;
+}
+
+export interface DrawResult {
+  elements: El[];
+  warnings: DrawWarning[];
+  index: IndexEntry[];
+  created: string[];
+  updated: string[];
+  removed: string[];
+  nodeCount: number;
+  edgeCount: number;
+  groupCount: number;
+}
+
+/** customData.sketchpadRole of everything draw_sketch creates (kept from v0.3 so older sketches still read). */
+export const LLM_ROLE = "llm-drawn";

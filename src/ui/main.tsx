@@ -22,7 +22,7 @@ function AppHost() {
   const [inlineOpen, setInlineOpen] = useState(false);
 
   const { app, error } = useApp({
-    appInfo: { name: "Sketchpad", version: "0.2.0" },
+    appInfo: { name: "Sketchpad", version: "0.4.0" },
     // Drawing needs fullscreen on phones: inline, vertical swipes scroll the chat instead.
     capabilities: { availableDisplayModes: ["inline", "fullscreen"] },
     onAppCreated: (created: App) => {

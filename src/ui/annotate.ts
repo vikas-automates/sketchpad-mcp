@@ -26,8 +26,7 @@ export const SEVERITY_STYLE: Record<Severity, { label: string; bg: string; strok
 export const SUGGESTION_STROKE = "#7048e8";
 
 const NOTE_WIDTH = 280;
-const NODE_W = 170;
-const NODE_H = 70;
+const NODE_W = 210;
 const AI_NOTE = { sketchpadRole: "ai-note" };
 
 function boxOf(el: DrawElement): Box {
@@ -141,7 +140,11 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
   // 1. Suggested components, placed next to what they relate to without overlapping anything.
   annotations.addNodes.forEach((node) => {
     const anchor = resolve(node.near);
+    const text = wrap(node.label, 22);
+    const NODE_H = Math.max(70, text.split("\n").length * 25 + 24);
     const candidates: Box[] = [];
+    // An explicit position wins; otherwise next to its anchor, then a free slot under the sketch.
+    if (node.x !== undefined && node.y !== undefined) candidates.push({ x1: node.x, y1: node.y, x2: node.x + NODE_W, y2: node.y + NODE_H });
     if (anchor) {
       const [cx] = centerOf(anchor);
       const below = { x1: cx - NODE_W / 2, y1: anchor.y2 + 70, x2: cx + NODE_W / 2, y2: anchor.y2 + 70 + NODE_H };
@@ -157,7 +160,10 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
       const y = scene.y2 + 110 + Math.floor(k / 6) * (NODE_H + 40);
       candidates.push({ x1: x, y1: y, x2: x + NODE_W, y2: y + NODE_H });
     }
-    const spot = candidates.find((c) => !occupied.some((o) => overlaps(c, o))) ?? candidates[candidates.length - 1];
+    const spot =
+      node.x !== undefined && node.y !== undefined
+        ? candidates[0]
+        : (candidates.find((c) => !occupied.some((o) => overlaps(c, o))) ?? candidates[candidates.length - 1]);
     occupied.push(spot);
     suggested.set(norm(node.label), spot);
     out.push({
@@ -171,7 +177,7 @@ export function buildAnnotationSkeletons(elements: readonly DrawElement[], annot
       fillStyle: "solid",
       strokeStyle: "dashed",
       roundness: { type: 3 },
-      label: { text: wrap(node.label, 18), strokeColor: SUGGESTION_STROKE },
+      label: { text, strokeColor: SUGGESTION_STROKE },
       customData: { sketchpadRole: "ai-suggestion", ...(node.kind ? { kind: node.kind } : {}) },
     });
   });

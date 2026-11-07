@@ -190,9 +190,9 @@ export function Sketchpad({ bridge, sketchId, view, theme, editorHost }: Props) 
         setInitialElements(start);
         setElements(start);
         setEditorKey((k) => k + 1);
-        // The server cannot render images: give versions the AI drew a PNG for get_sketch.
+        // Give versions the AI drew the canvas' own rendering (sharper than the server's) for get_sketch.
         const live = start.filter((el) => !el.isDeleted);
-        if (loaded.version > 0 && loaded.pngVersion !== loaded.version && live.length) {
+        if (loaded.version > 0 && (loaded.pngVersion !== loaded.version || loaded.pngSource === "server") && live.length) {
           await fontsReady();
           const png = await renderPng(withoutAiNotes(live as DrawElement[]) as El[], null);
           if (!cancelled) await bridge.snapshot(loaded.id, loaded.version, png).catch(() => {});

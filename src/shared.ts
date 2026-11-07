@@ -3,6 +3,7 @@
  * Plain types only (no runtime deps) so the UI bundle stays small.
  */
 import type { NodeKind, SketchGraph } from "./serializer/types.js";
+import type { Snapshot } from "./serializer/diff.js";
 
 export type Severity = "issue" | "suggestion" | "question" | "praise";
 
@@ -13,7 +14,7 @@ export interface Annotations {
   /** Sticky notes pinned next to a component, boundary or connection. */
   notes: { target?: string; text: string; severity?: Severity }[];
   /** Components the model suggests adding (drawn dashed, so the user can keep or delete them). */
-  addNodes: { label: string; kind?: NodeKind; near?: string }[];
+  addNodes: { label: string; kind?: NodeKind; near?: string; x?: number; y?: number }[];
   /** Connections the model suggests adding. `from`/`to` may name a suggested node by its label. */
   addEdges: { from: string; to: string; label?: string }[];
 }
@@ -38,8 +39,12 @@ export interface StoredSketch {
   elements?: unknown[];
   /** Base64 PNG (no data: prefix) of the latest submission. */
   png?: string;
-  /** Version the PNG shows. The UI renders one after the AI draws (the server cannot). */
+  /** Version the PNG shows. */
   pngVersion?: number;
+  /** "server": the server's own rendering (draw_sketch); the canvas replaces it with a sharper one. */
+  pngSource?: "server" | "ui";
+  /** Compact snapshots of recent versions, for get_sketch's diff (afterVersion). */
+  snapshots?: Snapshot[];
   summary?: string;
   graph?: SketchGraph;
   annotations?: Annotations;

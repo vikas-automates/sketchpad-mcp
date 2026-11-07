@@ -106,10 +106,10 @@ Any other remote MCP client can use the same URL.
 
 | Tool | Who calls it | Purpose |
 | --- | --- | --- |
-| `open_sketchpad` | model | Opens a sketchpad (optional `title`, one-line `prompt`). |
-| `get_sketch` | model | Returns the image + structured summary. Waits up to `waitSeconds` for the user to press Send (used by CLI clients). |
-| `annotate_sketch` | model | Draws feedback on the sketch: `notes` (pinned to `n1`/`g1`/`e1` or a label), up to 40 `addNodes`, 60 `addEdges` (dashed = "suggested"), `summary`. |
-| `draw_sketch` | model | Draws a whole diagram with automatic layout. See below. |
+| `open_sketchpad` | model | Opens a sketchpad (optional `title`, one-line `prompt`, and `initial`: a diagram in `draw_sketch` format to open pre-drawn). |
+| `get_sketch` | model | Returns the image + structured summary (ids, who drew what, positions). With `afterVersion` it waits for a newer version and lists exactly what changed since. |
+| `annotate_sketch` | model | Draws feedback on the user's sketch: up to 20 `notes` (pinned to an id or a label), 40 `addNodes` (any kind, optional `x`/`y`, labels up to 200 chars), 60 `addEdges` (dashed = "suggested"), `summary`. |
+| `draw_sketch` | model | Draws or changes a whole diagram: auto layout, ids the model chooses, warnings + PNG back. See below. |
 | `clear_sketch` | model | Removes what the AI drew (`scope: "llm_drawn"`, default) or everything (`"all"`). |
 | `sketch` (prompt) | user | "Open a sketchpad so I can draw X and review it." |
 
@@ -117,31 +117,33 @@ Three more tools (`sketchpad_load`, `sketchpad_submit`, `sketchpad_snapshot`) ar
 
 ### Drawing diagrams (`draw_sketch`)
 
-The model describes a graph; the server lays it out (dagre) and draws real, editable shapes: solid boxes and arrows, labels wrapped to fit (never cut), dashed group boundaries.
+The model describes a graph; the server lays it out, routes the edges, and draws real, editable shapes on the live canvas. No user action is needed between calls.
 
 ```json
 {
-  "sketchId": "abc123", "mode": "append", "direction": "LR",
+  "title": "Checkout", "mode": "replace", "layout": "auto", "direction": "LR",
+  "groups": [{ "id": "backend", "label": "Backend", "children": ["api", "db"] }],
   "nodes": [
-    { "id": "user", "label": "User", "kind": "client" },
-    { "id": "api", "label": "API Gateway", "kind": "service", "group": "backend" },
-    { "id": "db", "label": "Postgres", "kind": "database", "group": "backend" }
+    { "id": "web", "label": "Web app", "kind": "client" },
+    { "id": "api", "label": "API", "sublabel": "Node.js, 3 replicas" },
+    { "id": "db", "label": "Orders DB", "kind": "database" }
   ],
   "edges": [
-    { "from": "user", "to": "api", "label": "HTTPS" },
-    { "from": "api", "to": "db", "style": "dashed", "bidirectional": true }
-  ],
-  "groups": [{ "id": "backend", "label": "Backend", "style": "dashed" }]
+    { "from": "web", "to": "api", "label": "HTTPS" },
+    { "from": "api", "to": "db", "direction": "both" },
+    { "from": "backend", "to": "web", "label": "events", "style": "dashed" }
+  ]
 }
 ```
 
-- **Limits:** 100 nodes, 200 edges, 30 groups per call; labels up to 120 characters (`\n` for line breaks). `kind`: box, client, service, database, queue, cache, external, note, process, document. `x`/`y` pin a node; otherwise it is auto-placed. Groups can nest one level (`nodeIds` may list nodes or groups).
-- **Ids are stable:** drawing the same `id` again updates that node in place. Edges may point at nodes from earlier calls, or at the user's own shapes by their `get_sketch` id (`n3`).
-- **`mode`:** `append` (default) adds to the canvas without overlapping anything; if the user moved nothing, the whole AI diagram is re-laid out together. `replace` removes the AI's earlier drawing first. The user's own strokes are never touched by either.
-- **Bad input** is rejected with a clear message (unknown field, empty id, too-long label). Problems that only affect part of the diagram (an edge to an unknown node, a duplicate id, a self-loop) skip that part and come back in `warnings`.
-- **Returns** `{ sketchId, version, nodeCount, edgeCount, warnings }`. Every AI change bumps `version`, so `get_sketch({ afterVersion })` sees it; `get_sketch` lists AI nodes with their ids and says who changed the sketch last.
-- `open_sketchpad` takes the same `nodes` / `edges` / `groups` / `direction`, to open a sketchpad with a diagram already on it.
-- **Readability:** the editor zooms to fit, but never below 60% (labels stay about 10 px or larger). A wide diagram opens at its left edge; **Shift+1** shows all of it. The image the model gets is always the whole diagram.
+- **Create or change:** omit `sketchId` to create a new sketch (it opens in the chat already drawn); pass it to change one. `mode: "replace"` redraws the AI's whole diagram; `mode: "patch"` (the default with a `sketchId`) adds or updates by id and deletes the ids in `remove`. Everything not mentioned stays exactly where it is, including the user's own moves and edits.
+- **Layout:** `auto` (default) is a layered layout ([ELK](https://eclipse.dev/elk/)) with groups as containers, edge crossings minimized, at least 24 px between boxes, right-angle edges routed around boxes, and edges into the same box merged onto a shared trunk. `manual` takes `x`/`y` (and optional `w`/`h`) for every new node; edges are still routed around boxes. In a patch, new nodes go next to what they connect to, in free space.
+- **Boxes fit their text:** labels wrap at about 28 characters (`\n` forces a break), boxes grow to fit and are never smaller than their text; a `sublabel` is drawn smaller underneath. Edge labels sit on the line with a pad behind them.
+- **Nodes:** `id`, `label` (≤ 200), `sublabel`, `kind` (box, service, database, queue, cache, client, external, note, text = no border, process, document), `group`, `style` (solid/dashed), `tone` (neutral/accent), `x`/`y`/`w`/`h`. **Edges:** `id` (default `from->to`), `from`/`to` (node or group ids, or the user's own `n3`), `label` (≤ 60), `direction` (forward/both/none), `route` (orthogonal/straight/curved), `via` waypoints, `fromSide`/`toSide`, `style`. **Groups:** `id`, `label`, `children` (nodes or groups, 2 levels max), optional box, `style`. Limits per call: 150 nodes, 250 edges, 20 groups.
+- **Strict:** the whole call is validated first. Any problem (unknown id, duplicate id, label too long, manual layout without `x`/`y`, too-deep nesting) rejects it with a message naming the id and the rule, and nothing is drawn.
+- **Feedback for the model:** every call returns `sketchId`, `version`, `warnings[]` (overlapping boxes, edges through boxes, label clashes, boxes outside their group, far-away boxes, each with the ids involved), a compact index `[{id, kind, x, y, w, h}]`, and a PNG rendered on the server, so the model can check its work and patch.
+- **Who drew what:** everything the AI draws is a normal, editable shape tagged `origin: "agent"`. `get_sketch` lists parts by the ids the model chose and marks them `[by AI]`; with `afterVersion` it returns only what changed since (for example `moved node rrf`, `relabeled node tool: "Tool plugin" -> "Retrieval tool"`).
+- **Readability:** the editor zooms to fit, but never below 60% (labels stay about 10 px or larger). A wide diagram opens at its left edge; **Shift+1** shows all of it.
 
 ## Privacy
 
@@ -156,13 +158,15 @@ The model describes a graph; the server lays it out (dagre) and draws real, edit
 - Whether the **image** reaches the model in-chat depends on the client (the structured summary always does). If the model can't see the image, it can call `get_sketch`.
 - Handwriting is not converted to text. It is only in the image, and the summary points the model at it.
 - Hand-drawn arrows without a visible head are listed as undirected.
-- The hosted Worker uses the Cloudflare free plan (10 ms CPU per request, with some leeway for occasional spikes). Auto-layout of a ~20-node diagram takes roughly 15-25 ms of CPU, so large `draw_sketch` calls can exceed it; if they start failing on your Worker, the $5/month plan removes the limit.
+- **CPU on the hosted Worker:** a `draw_sketch` call does real work (layout, routing, a PNG). In a local Workers runtime a 22-node diagram with its PNG takes about 100 ms of CPU and 150 nodes about 450 ms. The Cloudflare free plan allows 10 ms per request (enforced loosely), so big diagrams may fail there; the $5/month Workers Paid plan removes the problem. The deploy workflow tests every version on a staging Worker first and reports how large diagrams fare on your plan.
+- The PNG the server returns is a faithful but plain rendering (one sans-serif font, no hand-drawn style; non-Latin text shows as boxes). The canvas renders a sharper one once the sketch is opened, and `get_sketch` returns that.
+- Auto layout is layered: diagrams with feedback loops (A -> B -> ... -> A) get long edges around the outside. `direction: "TB"` often reads better for those.
 
 ## Development
 
 ```bash
 pnpm install
-pnpm test        # unit tests (drawing -> structure, feedback layout, draw_sketch layout)
+pnpm test        # unit tests, incl. the 7 draw_sketch acceptance cases through a real MCP client
 pnpm build       # dist/app.html (UI, single file) + dist/index.js (server, single file)
 pnpm e2e         # end-to-end: real MCP client + headless Chromium: browser, in-chat and phone flows, on Node and on the Worker (wrangler dev)
 pnpm run deploy:worker  # deploy the Worker yourself (needs `wrangler login`); CI does this on push when secrets are set
@@ -175,7 +179,8 @@ Code map:
 ```text
 src/serializer/   drawing -> graph -> summary + Mermaid (pure, no dependencies)
 src/serializer/recognizeInk.ts   finger strokes -> components and connections
-src/drawing/      draw_sketch: schema, text measuring, dagre layout, Excalidraw elements
+src/drawing/      draw_sketch: schema + validation, text measuring, ELK layout, edge routing, warnings, Excalidraw elements
+src/render/       server-side PNG: elements -> SVG -> PNG (resvg WebAssembly, embedded font)
 src/server.ts     MCP tools, UI resource, prompt; picks in-chat vs browser per client
 src/worker/       Cloudflare Worker entry + Durable Object storage (hosted mode)
 src/browser-fallback.ts   localhost page for clients without MCP Apps
@@ -188,7 +193,7 @@ Releases: push a tag like `v0.1.0`. GitHub Actions builds `sketchpad.mcpb` and a
 
 ## Credits
 
-Built on [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT) and the [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps). Setup patterns adapted from the official [Excalidraw MCP App](https://github.com/excalidraw/excalidraw-mcp) (MIT).
+Built on [Excalidraw](https://github.com/excalidraw/excalidraw) (MIT) and the [MCP Apps SDK](https://github.com/modelcontextprotocol/ext-apps). Layout by [ELK / elkjs](https://github.com/kieler/elkjs) (EPL-2.0), PNG rendering by [resvg-js](https://github.com/yisibl/resvg-js) (MPL-2.0), with a subset of Liberation Sans (SIL OFL 1.1); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Setup patterns adapted from the official [Excalidraw MCP App](https://github.com/excalidraw/excalidraw-mcp) (MIT).
 
 ## License
 

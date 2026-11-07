@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "sketchpad-mcp",
   "display_name": "Sketchpad",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Draw your mental model (system design, architecture, flows) and send it to Claude for feedback.",
-  "long_description": "Opens a sketchpad right in the chat. Draw boxes and arrows (or use the system-design palette), press Send, and Claude receives both the image and an exact structured summary of your drawing (components, boundaries, connections, Mermaid). Claude can draw its feedback back onto your sketch, or draw a whole diagram for you (auto-laid-out boxes, arrows and groups) that you then edit. Runs locally; nothing is sent anywhere except to your own chat.",
+  "long_description": "Opens a sketchpad right in the chat. Draw boxes and arrows (or use the system-design palette), press Send, and Claude receives both the image and an exact structured summary of your drawing (components, boundaries, connections, Mermaid). Claude can draw its feedback back onto your sketch, or draw and revise whole diagrams itself (auto layout, right-angle edges routed around boxes, groups) that you then edit; it sees exactly what you changed. Runs locally; nothing is sent anywhere except to your own chat.",
   "author": { "name": "vikas-automates", "url": "https://github.com/vikas-automates" },
   "repository": { "type": "git", "url": "https://github.com/vikas-automates/sketchpad-mcp.git" },
   "homepage": "https://github.com/vikas-automates/sketchpad-mcp",
@@ -15,9 +15,9 @@
   },
   "tools": [
     { "name": "open_sketchpad", "description": "Open a sketchpad so the user can draw and send the drawing back." },
-    { "name": "get_sketch", "description": "Get the user's submitted drawing as an image plus a structured summary." },
+    { "name": "get_sketch", "description": "Get the latest drawing as an image plus a structured summary, and what changed since a version." },
     { "name": "annotate_sketch", "description": "Draw feedback (notes, suggested components and connections) onto the user's sketch." },
-    { "name": "draw_sketch", "description": "Draw a whole diagram (nodes, edges, groups) with automatic layout; the user can edit it." },
+    { "name": "draw_sketch", "description": "Draw or patch a whole diagram (nodes, edges, groups) with automatic layout; returns warnings and a PNG." },
     { "name": "clear_sketch", "description": "Remove what the AI drew (or everything) from a sketch." }
   ],
   "prompts": [

@@ -14,6 +14,7 @@ import { BrowserFallback } from "./browser-fallback.js";
 import { createServer, VERSION } from "./server.js";
 import os from "node:os";
 import { MemoryRepo, SketchStore } from "./store.js";
+import { createPngRenderer } from "./render/png.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Works from dist/index.js and from src/main.ts (tsx).
@@ -27,6 +28,19 @@ const loadHtml = () =>
     htmlCache = undefined;
     throw new Error(`Sketchpad UI not built (${htmlPath}). Run "pnpm build". ${String(err)}`);
   }));
+
+/** resvg's WebAssembly: next to dist/index.js after a build, else from node_modules. */
+const renderPng = createPngRenderer(async () => {
+  const candidates = [path.join(here, "resvg.wasm"), path.join(here, "..", "node_modules", "@resvg", "resvg-wasm", "index_bg.wasm")];
+  for (const file of candidates) {
+    try {
+      return await fs.readFile(file);
+    } catch {
+      // try the next one
+    }
+  }
+  throw new Error("resvg.wasm not found");
+});
 
 const forceMode = process.env.SKETCHPAD_MODE === "app" || process.env.SKETCHPAD_MODE === "browser" ? process.env.SKETCHPAD_MODE : undefined;
 
@@ -43,7 +57,7 @@ function tempFolderRepo(): MemoryRepo {
 async function startStdio() {
   const store = new SketchStore(tempFolderRepo());
   const fallback = new BrowserFallback(store, loadHtml);
-  const server = createServer({ store, loadHtml, fallback, forceMode });
+  const server = createServer({ store, loadHtml, fallback, forceMode, renderPng });
   await server.connect(new StdioServerTransport());
   console.error(`sketchpad-mcp ${VERSION} running on stdio`);
 }
@@ -56,7 +70,7 @@ async function startHttp() {
   app.use(express.json({ limit: "25mb" }));
 
   app.all("/mcp", async (req, res) => {
-    const server = createServer({ store, loadHtml, forceMode: "app" });
+    const server = createServer({ store, loadHtml, forceMode: "app", renderPng });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       transport.close().catch(() => {});
