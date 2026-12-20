@@ -30,7 +30,7 @@ function AppHost() {
         const sc = result.structuredContent as { sketchId?: string; view?: string } | undefined;
         // Fall back to the text ("sketchId: abc123") for hosts that drop structuredContent.
         const text = result.content?.map((c) => (c.type === "text" ? c.text : "")).join(" ") ?? "";
-        const sketchId = sc?.sketchId ?? text.match(/sketchId:? "?([a-f0-9]{12})/)?.[1];
+        const sketchId = sc?.sketchId ?? text.match(/sketchId:? "?([a-f0-9]{32}|[a-f0-9]{12})/)?.[1];
         const view = sc?.view ?? (/^Feedback/.test(text) ? "review" : "draw");
         if (sketchId) setTarget({ sketchId, view: view === "review" ? "review" : "draw" });
       };

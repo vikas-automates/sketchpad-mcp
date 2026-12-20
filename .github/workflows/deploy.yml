@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -36,20 +39,16 @@ jobs:
       - if: steps.secrets.outputs.present == 'true'
         name: Check the Cloudflare account and workers.dev subdomain
         # Fails early with a plain explanation instead of wrangler's generic "register a subdomain" error.
-        # GitHub masks the secrets in this log, so an account ID that matches the secret shows as ***.
+        # Prints only pass/fail: workflow logs are public once the repo is public, so no account names or IDs.
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          echo "Accounts this API token can use:"
-          curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts?per_page=50" \
-            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(!j.success){console.log(JSON.stringify(j.errors));return}for(const a of j.result)console.log(`- ${a.name}: ${a.id}`)})'
           resp=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain")
-          echo "workers.dev subdomain lookup for CLOUDFLARE_ACCOUNT_ID: $resp"
           sub=$(echo "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);console.log(j.success&&j.result&&j.result.subdomain||"")}catch{console.log("")}})')
           if [ -z "$sub" ]; then
-            echo "::error::Cloudflare reports no workers.dev subdomain for the account in CLOUDFLARE_ACCOUNT_ID. Check that the secret is the Account ID (not a Zone or User ID) of the account listed above as ***, that the API token was created for that account, and that your Cloudflare email address is verified."
+            echo "::error::Cloudflare reports no workers.dev subdomain for the account in CLOUDFLARE_ACCOUNT_ID. Check that the secret is the Account ID (not a Zone or User ID), that the API token was created for that account, and that your Cloudflare email address is verified."
             exit 1
           fi
           echo "OK: workers.dev subdomain is $sub"
