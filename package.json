@@ -6,14 +6,14 @@
   "dependencies": {
     "@excalidraw/excalidraw": "0.18.1",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@resvg/resvg-wasm": "^2.6.2",
     "cors": "^2.8.6",
     "elkjs": "^0.12.1",
-    "express": "^5.2.1",
+    "express": "^5.3.0",
     "react": "19.0.0",
     "react-dom": "19.0.0",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261003.1",
@@ -26,10 +26,10 @@
     "esbuild": "^0.28.2",
     "playwright": "^1.63.0",
     "typescript": "^5.9.3",
-    "vite": "^6.4.3",
+    "vite": "^6.4.6",
     "vite-plugin-singlefile": "^2.3.3",
     "vitest": "^5.0.3",
-    "wrangler": "^4.147.0"
+    "wrangler": "^4.176.0"
   },
   "description": "Sketch your mental model and send it to your AI. An MCP App sketchpad for Claude and other MCP clients that turns drawings into LLM-friendly structure.",
   "license": "MIT",
@@ -42,7 +42,7 @@
     "assets/OFL.txt"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -75,6 +75,25 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
-    ]
+    ],
+    "overrides": {
+      "body-parser": "^2.4.0",
+      "qs": "^6.17.2",
+      "nanoid@<3.3.20": "^3.3.20",
+      "nanoid@>=4 <5.1.16": "^5.1.16",
+      "lodash-es": "^4.18.1",
+      "cross-spawn": "^7.1.2",
+      "dompurify": "^3.5.2",
+      "fast-uri": "^3.1.9",
+      "hono": "^4.13.27",
+      "@hono/node-server": "^2.1.13",
+      "ip-address": "^10.7.7",
+      "semver@>=7 <7.8.6": "^7.8.6",
+      "semver@>=6 <6.3.2": "^6.3.2",
+      "katex": "^0.18.11",
+      "undici@>=7 <7.30.1": "^7.30.5",
+      "ws@>=8 <8.23.0": "^8.23.4",
+      "sharp": "^0.35.6"
+    }
   }
 }
