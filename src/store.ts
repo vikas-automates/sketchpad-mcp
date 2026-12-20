@@ -16,10 +16,12 @@ export interface SketchRepo {
   save(sketch: StoredSketch): Promise<void>;
 }
 
-const ID_PATTERN = /^[a-f0-9]{12}$/;
+// New ids are 128-bit (32 hex chars): on the hosted Worker the id is the only thing that grants access
+// to a sketch, so it must not be guessable. 12-char ids from earlier versions still load.
+const ID_PATTERN = /^[a-f0-9]{12}(?:[a-f0-9]{20})?$/;
 
 function newId(): string {
-  const bytes = new Uint8Array(6);
+  const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
